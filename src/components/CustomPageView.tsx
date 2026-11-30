@@ -460,7 +460,9 @@ export const CustomPageView: React.FC<CustomPageViewProps> = ({
                         </div>
 
                         {block.type === 'image' && block.url && (
-                          <img src={resolveAssetUrl(block.url)} alt={block.title} className="w-full max-h-72 object-contain bg-slate-50 rounded-lg border border-gray-100" />
+                          <div className="bg-white rounded-lg border border-gray-100 p-2 flex justify-center" style={{ backgroundColor: '#ffffff' }}>
+                            <img src={resolveAssetUrl(block.url)} alt={block.title} className="w-full max-h-72 object-contain bg-white rounded" />
+                          </div>
                         )}
 
                         {block.body && (

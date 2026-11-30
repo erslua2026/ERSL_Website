@@ -1610,11 +1610,11 @@ export const Workplan: React.FC<{
           onClick={() => setLightboxImageUrl(null)}
           className="fixed inset-0 z-60 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 cursor-zoom-out animate-in fade-in duration-150"
         >
-          <div className="relative max-w-4xl max-h-[90vh]">
+          <div className="relative max-w-4xl max-h-[90vh] bg-white rounded-xl p-2 shadow-2xl">
             <img 
               src={lightboxImageUrl} 
               alt="Full size attachment" 
-              className="max-h-[85vh] max-w-full rounded-lg shadow-2xl object-contain border border-white/20" 
+              className="max-h-[85vh] max-w-full rounded-lg object-contain bg-white" 
             />
             <button
               onClick={() => setLightboxImageUrl(null)}
@@ -1688,6 +1688,8 @@ const CommentBox: React.FC<{
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
           const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
           const head = 'data:image/jpeg;base64,';

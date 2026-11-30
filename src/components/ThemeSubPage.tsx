@@ -291,7 +291,7 @@ export const ThemeSubPage: React.FC<ThemeSubPageProps> = ({
       {activeSubTab === 'overview' && (
         <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5 md:p-7 space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-5 rounded-xl overflow-hidden border border-gray-200 bg-slate-900">
+            <div className="lg:col-span-5 rounded-xl overflow-hidden border border-gray-200 bg-white flex items-center justify-center p-2" style={{ backgroundColor: '#ffffff' }}>
               {theme.image ? (
                 <img
                   src={
@@ -301,11 +301,11 @@ export const ThemeSubPage: React.FC<ThemeSubPageProps> = ({
                   }
                   onError={() => setImgFailed(true)}
                   alt={theme.title}
-                  className="w-full max-h-80 object-contain bg-slate-950 mx-auto"
+                  className="w-full max-h-80 object-contain bg-white mx-auto"
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <div className="h-64 flex items-center justify-center p-6 text-white font-bold text-sm">
+                <div className="w-full h-64 bg-slate-900 rounded-lg flex items-center justify-center p-6 text-white font-bold text-sm">
                   {theme.title}
                 </div>
               )}

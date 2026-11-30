@@ -612,11 +612,11 @@ export const ShowcaseBlogView: React.FC<ShowcaseBlogViewProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-3 bg-slate-50 overflow-auto flex-1 flex items-center justify-center">
+            <div className="p-3 bg-white overflow-auto flex-1 flex items-center justify-center" style={{ backgroundColor: '#ffffff' }}>
               <img
                 src={lightbox.src}
                 alt={lightbox.caption || 'Result Figure'}
-                className="max-w-full max-h-[80vh] object-contain rounded"
+                className="max-w-full max-h-[80vh] object-contain rounded bg-white"
                 referrerPolicy="no-referrer"
               />
             </div>

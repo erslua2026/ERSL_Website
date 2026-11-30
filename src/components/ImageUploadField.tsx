@@ -304,7 +304,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
             className={
               previewShape === 'circle'
                 ? 'w-16 h-16 rounded-full object-cover border border-gray-200 shrink-0'
-                : 'w-28 h-20 rounded object-contain bg-slate-50 border border-gray-100 shrink-0'
+                : 'w-28 h-20 rounded object-contain bg-white border border-gray-100 shrink-0'
             }
           />
           <div className="min-w-0 flex-1 text-left">

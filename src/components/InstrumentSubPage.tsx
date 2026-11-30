@@ -318,7 +318,7 @@ export const InstrumentSubPage: React.FC<InstrumentSubPageProps> = ({
       {activeTab === 'overview' && (
         <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5 md:p-7 space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-5 rounded-xl border border-gray-200 bg-slate-50 p-4 flex items-center justify-center min-h-[260px]">
+            <div className="lg:col-span-5 rounded-xl border border-gray-200 bg-white p-4 flex items-center justify-center min-h-[260px]" style={{ backgroundColor: '#ffffff' }}>
               {instrument.image && (instrument.image.startsWith('http') || instrument.image.startsWith('data:') || instrument.image.includes('.')) ? (
                 <img
                   src={

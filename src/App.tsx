@@ -3181,7 +3181,7 @@ export default function App() {
                                 )}
 
                                 <div>
-                                  <div className="h-48 relative overflow-hidden bg-slate-900 flex items-center justify-center p-1.5">
+                                  <div className="h-48 relative overflow-hidden bg-white border-b border-gray-100 flex items-center justify-center p-1.5" style={{ backgroundColor: '#ffffff' }}>
                                     {theme.image ? (
                                       <img
                                         src={
@@ -4289,7 +4289,7 @@ export default function App() {
                             <div>
                               {/* Photo display: scales any aspect ratio proportionally to fit cleanly inside the box without cropping */}
                               {inst.image && (inst.image.startsWith('http') || inst.image.startsWith('data:') || inst.image.includes('.')) ? (
-                                <div className="h-48 w-full bg-slate-50/80 border-b border-gray-100 flex items-center justify-center p-3 overflow-hidden relative select-none">
+                                <div className="h-48 w-full bg-white border-b border-gray-100 flex items-center justify-center p-3 overflow-hidden relative select-none" style={{ backgroundColor: '#ffffff' }}>
                                   <img
                                     src={
                                       failedImages[`inst-${inst.id}`]
@@ -5659,7 +5659,7 @@ export default function App() {
                 </h3>
 
                 {resolvedPhoto && !failedImages[`news-${viewingNewsItem.id}`] && (
-                  <div className="bg-slate-50 border border-gray-100 rounded-xl overflow-hidden flex flex-col items-center">
+                  <div className="bg-white border border-gray-100 rounded-xl overflow-hidden flex flex-col items-center" style={{ backgroundColor: '#ffffff' }}>
                     <img
                       src={resolvedPhoto}
                       alt={viewingNewsItem.imageCaption || viewingNewsItem.title}

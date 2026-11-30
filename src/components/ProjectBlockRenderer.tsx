@@ -284,15 +284,17 @@ export const ProjectBlockRenderer: React.FC<ProjectBlockRendererProps> = ({
   if (block.type === 'image') {
     const imgSrc = resolveAssetUrl(block.url || block.boxUrl || '');
     return (
-      <figure className="rounded-xl overflow-hidden border border-gray-200 bg-slate-900">
+      <figure className="rounded-xl overflow-hidden border border-gray-200 bg-white" style={{ backgroundColor: '#ffffff' }}>
         {imgSrc && (
-          <img
-            src={imgSrc}
-            alt={block.caption || block.title}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            className="w-full max-h-96 object-contain mx-auto"
-          />
+          <div className="bg-white p-2 flex justify-center" style={{ backgroundColor: '#ffffff' }}>
+            <img
+              src={imgSrc}
+              alt={block.caption || block.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className="w-full max-h-96 object-contain mx-auto bg-white"
+            />
+          </div>
         )}
         <figcaption className="p-3 bg-white border-t border-gray-100 flex items-start justify-between gap-2">
           <div>
