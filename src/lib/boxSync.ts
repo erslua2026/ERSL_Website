@@ -753,3 +753,56 @@ export async function deleteBoxFileFromUrl(url?: string): Promise<boolean> {
   const count = await deleteBoxFilesByUrls([url]);
   return count > 0;
 }
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Upload or overwrite a named UTF-8 text/markdown report in UA Box (in-place weekly upsert).
+ */
+export async function uploadNamedTextFileToBox(params: {
+  fileName: string;
+  content: string;
+  contentType?: string;
+  destination: Exclude<BoxFileDestination, `images/${BoxImageCategory}`>;
+  isPrivate?: boolean;
+}): Promise<{ ok: boolean; shareUrl?: string; directUrl?: string; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase not configured.' };
+  const safeFileName = params.fileName.replace(/[^A-Za-z0-9._-]/g, '_');
+  const base64Data = utf8ToBase64(params.content);
+
+  try {
+    const { data, error } = await supabase.functions.invoke('box-sync', {
+      body: {
+        action: 'upload_file',
+        destination: params.destination,
+        isPrivate: params.isPrivate ?? true,
+        fileName: safeFileName,
+        contentType: params.contentType || 'text/markdown;charset=utf-8',
+        base64Data,
+      },
+    });
+    if (error || !data?.ok) {
+      const msg = data?.error || error?.message || 'UA Box weekly sync unavailable.';
+      lastBoxStatus = {
+        state: data?.configured === false ? 'pending_auth' : 'error',
+        message: msg,
+      };
+      return { ok: false, error: msg };
+    }
+    lastBoxStatus = { state: 'synced', message: `Updated ${safeFileName} in UA Box` };
+    return {
+      ok: true,
+      shareUrl: data.shareUrl || data.directUrl,
+      directUrl: data.directUrl || data.shareUrl,
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Could not reach Box sync service.' };
+  }
+}

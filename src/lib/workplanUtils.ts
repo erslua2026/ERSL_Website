@@ -1,5 +1,9 @@
 import { initialPeople } from '../data/initialData';
 import type { Person, ProjectContentBlock, ProjectSubPageData, User } from '../types';
+import {
+  buildEntityBoxFolderName,
+  uploadNamedTextFileToBox,
+} from './boxSync';
 import { getCloudData, setCloudData } from './cloudStore';
 import { Profile, supabase } from './supabase';
 
@@ -12,6 +16,8 @@ export interface WorkplanTask {
   description: string;
   due_date: string | null;
   status: WorkplanStatus;
+  week_start?: string | null;
+  created_at?: string | null;
 }
 
 export interface WorkplanComment {
@@ -21,6 +27,240 @@ export interface WorkplanComment {
   author_name: string;
   body: string;
   created_at: string;
+}
+
+export function formatYmdLocal(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function parseYmdLocal(ymd?: string | null): Date | null {
+  if (!ymd || typeof ymd !== 'string') return null;
+  const match = ymd.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Returns the Monday (YYYY-MM-DD, local calendar) of the week containing the given date.
+ */
+export function getWeekStartYmd(dateInput?: string | Date | null): string {
+  let d: Date | null = null;
+  if (dateInput instanceof Date) {
+    d = new Date(dateInput.getFullYear(), dateInput.getMonth(), dateInput.getDate());
+  } else if (typeof dateInput === 'string' && dateInput.trim()) {
+    d = parseYmdLocal(dateInput);
+    if (!d) {
+      const parsed = new Date(dateInput);
+      if (!Number.isNaN(parsed.getTime())) {
+        d = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      }
+    }
+  }
+  if (!d) {
+    const now = new Date();
+    d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }
+  const dayOfWeek = d.getDay(); // 0=Sun, 1=Mon, ...
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  d.setDate(d.getDate() + diffToMonday);
+  return formatYmdLocal(d);
+}
+
+export function getWeekEndYmd(weekStartYmd: string): string {
+  const d = parseYmdLocal(weekStartYmd) || parseYmdLocal(getWeekStartYmd())!;
+  d.setDate(d.getDate() + 6);
+  return formatYmdLocal(d);
+}
+
+export function addWeeksToYmd(weekStartYmd: string, offsetWeeks: number): string {
+  const d = parseYmdLocal(weekStartYmd) || parseYmdLocal(getWeekStartYmd())!;
+  d.setDate(d.getDate() + offsetWeeks * 7);
+  return getWeekStartYmd(d);
+}
+
+function extractEpochMsFromId(id?: string): number | null {
+  if (!id || typeof id !== 'string') return null;
+  const match = id.match(/(?:task|blk)-(\d{13})(?:\D|$)/);
+  if (!match) return null;
+  const ms = Number(match[1]);
+  // Sanity bounds (between year 2020 and 2100)
+  return Number.isFinite(ms) && ms > 1577836800000 && ms < 4102444800000 ? ms : null;
+}
+
+/**
+ * Resolves the canonical Monday YYYY-MM-DD week bucket for a task or student to-do block.
+ */
+export function resolveTaskWeekStartYmd(item: {
+  id?: string;
+  week_start?: string | null;
+  due_date?: string | null;
+  date?: string | null;
+  created_at?: string | null;
+}): string {
+  if (item.week_start && parseYmdLocal(item.week_start)) {
+    return getWeekStartYmd(item.week_start);
+  }
+  const due = item.due_date ?? item.date;
+  if (due && parseYmdLocal(due)) {
+    return getWeekStartYmd(due);
+  }
+  if (item.created_at) {
+    const parsed = new Date(item.created_at);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getWeekStartYmd(parsed);
+    }
+  }
+  const idMs = extractEpochMsFromId(item.id);
+  if (idMs) {
+    return getWeekStartYmd(new Date(idMs));
+  }
+  return getWeekStartYmd(new Date());
+}
+
+export function getWeekClassification(
+  weekStartYmd: string,
+  currentWeekStartYmd = getWeekStartYmd()
+): 'current' | 'upcoming' | 'past' {
+  if (weekStartYmd === currentWeekStartYmd) return 'current';
+  return weekStartYmd > currentWeekStartYmd ? 'upcoming' : 'past';
+}
+
+export function getWeekBadgeLabel(
+  weekStartYmd: string,
+  currentWeekStartYmd = getWeekStartYmd()
+): string {
+  if (weekStartYmd === currentWeekStartYmd) return 'This Week';
+  if (weekStartYmd === addWeeksToYmd(currentWeekStartYmd, 1)) return 'Next Week';
+  if (weekStartYmd > currentWeekStartYmd) return 'Upcoming';
+  if (weekStartYmd === addWeeksToYmd(currentWeekStartYmd, -1)) return 'Last Week';
+  return 'Previous Week';
+}
+
+export function formatWeekRangeLabel(weekStartYmd: string): string {
+  const start = parseYmdLocal(weekStartYmd);
+  const end = parseYmdLocal(getWeekEndYmd(weekStartYmd));
+  if (!start || !end) return weekStartYmd;
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const sameMonth = sameYear && start.getMonth() === end.getMonth();
+  const startStr = start.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
+  const endStr = end.toLocaleDateString('en-US', {
+    ...(sameMonth ? {} : { month: 'short' }),
+    day: 'numeric',
+    year: 'numeric',
+  });
+  return `${startStr} – ${endStr}`;
+}
+
+/**
+ * Sorts week keys in rolling order: Current Week at the top, Upcoming Weeks right below it
+ * (nearest upcoming first), and Past Weeks rolled down below in reverse chronological order.
+ */
+export function sortWeekStartsRolling(
+  weekStarts: Iterable<string>,
+  currentWeekStartYmd = getWeekStartYmd()
+): string[] {
+  const unique = Array.from(new Set(weekStarts));
+  return unique.sort((a, b) => {
+    const clsA = getWeekClassification(a, currentWeekStartYmd);
+    const clsB = getWeekClassification(b, currentWeekStartYmd);
+    const rank = { current: 0, upcoming: 1, past: 2 };
+    if (rank[clsA] !== rank[clsB]) return rank[clsA] - rank[clsB];
+    if (clsA === 'upcoming') return a.localeCompare(b);
+    return b.localeCompare(a);
+  });
+}
+
+export function buildWeeklyPlanMarkdown(params: {
+  heading: string;
+  weekStartYmd: string;
+  tasks: Array<{
+    title: string;
+    description?: string;
+    due_date?: string | null;
+    status: WorkplanStatus;
+    ownerName?: string;
+  }>;
+}): string {
+  const rangeLabel = formatWeekRangeLabel(params.weekStartYmd);
+  const total = params.tasks.length;
+  const done = params.tasks.filter(t => t.status === 'completed').length;
+  const lines: string[] = [
+    `# ${params.heading}`,
+    `**Week:** ${rangeLabel} (Monday ${params.weekStartYmd})`,
+    `**Progress:** ${done}/${total} Completed (${total > 0 ? Math.round((done / total) * 100) : 0}%)`,
+    `**Synced:** ${new Date().toISOString()}`,
+    '',
+    '## Tasks & Weekly Deliverables',
+  ];
+  if (params.tasks.length === 0) {
+    lines.push('- _No tasks logged for this week yet._');
+  } else {
+    params.tasks.forEach(t => {
+      const check = t.status === 'completed' ? 'x' : ' ';
+      const stLabel = WORKPLAN_STATUS_META[t.status]?.label || t.status;
+      const ownerPart = t.ownerName ? ` | Assignee: ${t.ownerName}` : '';
+      const duePart = t.due_date ? ` | Due: ${t.due_date}` : '';
+      lines.push(`- [${check}] **${t.title}** (${stLabel}${ownerPart}${duePart})`);
+      if (t.description && t.description.trim()) {
+        lines.push(`  - ${t.description.trim().replace(/\r?\n/g, ' ')}`);
+      }
+    });
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Uploads or updates a weekly summary Markdown file in UA Box (in-place per week).
+ */
+export async function syncWeeklyPlanSnapshotToBox(params: {
+  scope: 'lab' | 'member';
+  person?: Person | null;
+  weekStartYmd: string;
+  tasks: Array<{
+    title: string;
+    description?: string;
+    due_date?: string | null;
+    status: WorkplanStatus;
+    ownerName?: string;
+  }>;
+}): Promise<{ ok: boolean; fileName: string; shareUrl?: string; error?: string }> {
+  const { scope, person, weekStartYmd, tasks } = params;
+  const fileName =
+    scope === 'member' && person
+      ? `Weekly_ToDo_${weekStartYmd}.md`
+      : `Weekly_Workplan_${weekStartYmd}.md`;
+  const heading =
+    scope === 'member' && person
+      ? `ERSL Weekly To-Do & Work Plan — ${person.name}`
+      : 'ERSL Lab Weekly Work Plan Summary';
+  const content = buildWeeklyPlanMarkdown({ heading, weekStartYmd, tasks });
+  const destination =
+    scope === 'member' && person
+      ? (`people/${buildEntityBoxFolderName(person.name, person.id)}` as `people/${string}`)
+      : 'workplan';
+
+  const res = await uploadNamedTextFileToBox({
+    fileName,
+    content,
+    contentType: 'text/markdown;charset=utf-8',
+    destination,
+    isPrivate: true,
+  });
+
+  return {
+    ok: res.ok,
+    fileName,
+    shareUrl: res.shareUrl,
+    error: res.error,
+  };
 }
 
 export const WORKPLAN_STATUS_META: Record<
@@ -198,6 +438,7 @@ export function todoBlockToWorkplanTask(personId: string, blk: ProjectContentBlo
           blk.status === 'completed'
         ? blk.status
         : 'not_started';
+  const idMs = extractEpochMsFromId(blk.id);
   return {
     id: blk.id,
     owner_id: personId,
@@ -205,6 +446,8 @@ export function todoBlockToWorkplanTask(personId: string, blk: ProjectContentBlo
     description: blk.body || '',
     due_date: blk.date || null,
     status: st,
+    week_start: resolveTaskWeekStartYmd(blk),
+    created_at: idMs ? new Date(idMs).toISOString() : null,
   };
 }
 
