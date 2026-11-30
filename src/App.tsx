@@ -46,6 +46,7 @@ import { ReservoirProject } from './components/ReservoirProject';
 import { BoxFolders } from './components/BoxFolders';
 import { MemberManager } from './components/MemberManager';
 import { ProfessionalDevelopment } from './components/ProfessionalDevelopment';
+import { TeachingHub } from './components/TeachingHub';
 import { supabase, fetchProfile, profileToUser } from './lib/supabase';
 import { getCloudData, setCloudData, getLastCloudError } from './lib/cloudStore';
 import {
@@ -1729,7 +1730,13 @@ export default function App() {
       'ersl_inbox',
       'ersl_prof_subsections',
       'ersl_prof_links',
+      'ersl_prof_categories',
+      'ersl_prof_guide_categories',
       'ersl_professional_posts',
+      'ersl_teaching_subsections',
+      'ersl_teaching_links',
+      'ersl_teaching_categories',
+      'ersl_teaching_course_categories',
       'ersl_boxfiles',
       'ersl_subpage_students',
     ];
@@ -3849,7 +3856,11 @@ export default function App() {
                 {/* VIEW: PROFESSIONAL DEVELOPMENT (RESTRICTED FOR MEMBERS ONLY) */}
                 {activeTab === 'professional' && (
                   isLabMemberUser ? (
-                    <ProfessionalDevelopment currentUser={currentUser} {...getSubHeaderPassProps('professional')} />
+                    <ProfessionalDevelopment
+                      currentUser={currentUser}
+                      canEdit={Boolean(editMode || isAdmin)}
+                      {...getSubHeaderPassProps('professional')}
+                    />
                   ) : (
                     <div className="bg-white p-12 rounded-2xl border border-gray-100 text-center max-w-lg mx-auto shadow-sm space-y-5 animate-in fade-in duration-300">
                       <div className="w-16 h-16 rounded-full bg-red-50 text-[#9E1B32] flex items-center justify-center mx-auto border border-red-100">
@@ -4854,112 +4865,41 @@ export default function App() {
 
                 {/* VIEW: TEACHING MATERIALS (Point 5) */}
                 {activeTab === 'teaching' && (
-                  <div className="space-y-6 animate-in fade-in duration-300">
-                    <SubPageHeader
-                      tabId="teaching"
-                      defaults={{
-                        badge: 'LAB MEMBER PORTAL',
-                        title: 'Teaching & Lab Training Materials',
-                        subtitle:
-                          'Course syllabi, processing checklists, hardware tutorials, and sensor calibration guides.',
+                  isLabMemberUser ? (
+                    <TeachingHub
+                      currentUser={currentUser}
+                      canEdit={Boolean(editMode || isAdmin)}
+                      teachingList={teachingList}
+                      onUpdateTeachingList={(nextList) => {
+                        setTeachingList(nextList);
+                        try { localStorage.setItem('ersl_teaching', JSON.stringify(nextList)); } catch { }
+                        syncSiteContentToCloud({ teaching: nextList });
+                        appendAuditLog('UPDATE_TEACHING_MATERIAL', `Updated teaching hub (${nextList.length} courses/materials)`);
                       }}
-                      override={siteConfig.pageHeaders?.teaching}
-                      accentColor={accentColor}
-                      showSubtitle={siteConfig.showSubheadings}
-                      canEdit={isAdmin && editMode}
-                      onSave={handleSavePageHeader}
+                      {...getSubHeaderPassProps('teaching')}
                     />
-
-                    {/* Filter and Add */}
-                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
-                      <div>
-                        <h3 className="text-sm font-extrabold uppercase tracking-widest text-left" style={{ color: subheadingAccent }}>Internal Education Archive</h3>
+                  ) : (
+                    <div className="bg-white p-12 rounded-2xl border border-gray-100 text-center max-w-lg mx-auto shadow-sm space-y-5 animate-in fade-in duration-300">
+                      <div className="w-16 h-16 rounded-full bg-red-50 text-[#9E1B32] flex items-center justify-center mx-auto border border-red-100">
+                        <Lock className="w-8 h-8" />
                       </div>
-
-                      {editMode && (
-                        <button
-                          onClick={() => {
-                            setModalType('teaching');
-                            setEditingItem(null);
-                            setModalOpen(true);
-                          }}
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-1.5 px-3.5 rounded flex items-center space-x-1 shadow-sm hover:cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Upload Teaching Material</span>
-                        </button>
-                      )}
+                      <div>
+                        <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#9E1B32] bg-red-50 px-2.5 py-1 rounded-full border border-red-100">
+                          LAB MEMBER PORTAL
+                        </span>
+                        <h3 className="text-lg font-extrabold text-slate-800 mt-2">Teaching &amp; Course Hub Is Restricted</h3>
+                        <p className="text-xs text-gray-500 mt-2 leading-relaxed">
+                          Course syllabi, category-organized lab manuals, educational datasets, and teaching links are reserved for authorized University of Alabama ERSL members.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => setShowSSOPopup(true)}
+                        className="bg-[#9E1B32] hover:bg-red-800 text-white text-xs font-bold py-2.5 px-6 rounded-lg transition-all shadow-md shadow-red-950/20 cursor-pointer inline-flex items-center space-x-2"
+                      >
+                        <span>Authenticate via myBama SSO or Member Login</span>
+                      </button>
                     </div>
-
-                    {/* Teaching materials list */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-left">
-                      {teachingList.map((material) => (
-                        <div key={material.id} className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow relative group">
-
-                          {editMode && (
-                            <div className="absolute top-4 right-4 flex space-x-1.5 opacity-85 group-hover:opacity-100 transition-opacity">
-                              <button
-                                onClick={() => {
-                                  setModalType('teaching');
-                                  setEditingItem(material);
-                                  setModalOpen(true);
-                                }}
-                                className="p-1 text-blue-600 hover:bg-blue-50 border border-gray-200 rounded cursor-pointer transition-colors"
-                                title="Edit Course Material"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteItem(material.id, 'teaching', material.title)}
-                                className="p-1 text-red-500 hover:bg-red-50 border border-gray-200 rounded cursor-pointer transition-colors"
-                                title="Delete Course Material"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
-
-                          <div>
-                            <div className="flex items-center space-x-2">
-                              <span className="bg-red-50 text-[#9E1B32] font-mono text-[10px] font-bold px-2 py-0.5 rounded border border-red-100">
-                                {material.course || 'GY General'}
-                              </span>
-                              <span className="text-gray-400 font-mono text-[9px]">Last revised: {material.updatedAt}</span>
-                            </div>
-
-                            <h4 className="text-sm font-extrabold text-slate-800 mt-3">{material.title}</h4>
-                            <p className="text-gray-500 text-xs mt-2.5 leading-relaxed text-justify">{material.description}</p>
-                          </div>
-
-                          <div className="border-t border-gray-50 pt-4 mt-6 flex justify-between items-center">
-                            <span className="text-[9px] font-bold text-[#9E1B32] uppercase tracking-wider">🔒 RESTRICTED INTERNAL</span>
-                            {material.link && (
-                              isSafeDataDocumentUrl(material.link) ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openOrDownloadResource(material.link, material.title)}
-                                  className="bg-slate-900 hover:bg-[#9E1B32] text-white text-[10px] font-bold py-1.5 px-3.5 rounded flex items-center space-x-1 shadow-sm transition-all cursor-pointer"
-                                >
-                                  <span>Download / Open Material</span>
-                                  <Download className="w-3.5 h-3.5" />
-                                </button>
-                              ) : sanitizeExternalUrl(material.link) ? (
-                                <a
-                                  href={sanitizeExternalUrl(material.link)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="bg-slate-900 hover:bg-[#9E1B32] text-white text-[10px] font-bold py-1.5 px-3.5 rounded flex items-center space-x-1 shadow-sm transition-all cursor-pointer"
-                                >
-                                  <span>Access Material</span>
-                                  <ChevronRight className="w-3.5 h-3.5" />
-                                </a>
-                              ) : null
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                  )
                 )}
 
                 {/* VIEW 7B: LAB BULLETINS & ANNOUNCEMENTS (Pop-Up Editor, Full-Width News Feed) */}

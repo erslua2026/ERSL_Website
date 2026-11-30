@@ -1,20 +1,30 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   BookOpen, FileText, Download, ExternalLink, Sparkles, CheckCircle2, 
-  ChevronRight, Compass, Search, Tag, Clock, User, X, Plus, FolderGit2, 
-  Paperclip, FileSpreadsheet, FileCode, Archive, Share2, Bookmark, Check,
-  Lightbulb, Layers, Award, Edit2, Trash2, Save, ClipboardPaste
+  ChevronRight, Search, Clock, User, X, Plus, FolderGit2, 
+  Paperclip, FileSpreadsheet, FileCode, Archive, Check,
+  Lightbulb, Edit2, Trash2, ClipboardPaste
 } from 'lucide-react';
 import type { User as UserType } from '../types';
 import { SubPageHeader, SubPageHeaderPassProps } from './SubPageHeader';
 import { getCloudData, setCloudData } from '../lib/cloudStore';
 import { supabase } from '../lib/supabase';
-import { isSafeDataDocumentUrl, openOrDownloadResource, sanitizeExternalUrl } from '../lib/boxUtils';
+import { openOrDownloadResource } from '../lib/boxUtils';
 import { uploadDocumentWithBoxFallback } from '../lib/boxSync';
-import { BoxUploadButton } from './BoxUploadButton';
 import {
-  initialProfSubSections, initialProfLinks, ProfSubSection, ProfResourceLink
+  HubCategoryOption,
+  initialProfGuideCategories,
+  initialProfLinks,
+  initialProfSubSections,
+  ProfResourceLink,
+  ProfSubSection,
 } from '../data/professionalHubData';
+import {
+  CategoryFilterBar,
+  KnowledgeLinksSection,
+  ResourceLinkModal,
+  SubSectionTabsBar,
+} from './KnowledgeLinksSection';
 
 export interface GuideAttachment {
   name: string;
@@ -26,7 +36,7 @@ export interface GuideAttachment {
 
 export interface MentorshipPost {
   id: string;
-  category: 'guidance' | 'peer_review' | 'grants' | 'open_science' | 'conferences' | 'careers';
+  category: string;
   categoryLabel: string;
   title: string;
   author: string;
@@ -378,8 +388,12 @@ const initialPosts: MentorshipPost[] = [
   }
 ];
 
-export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null } & SubPageHeaderPassProps> = ({
+export const ProfessionalDevelopment: React.FC<{
+  currentUser?: UserType | null;
+  canEdit?: boolean;
+} & SubPageHeaderPassProps> = ({
   currentUser,
+  canEdit: canEditProp = false,
   headerOverride,
   accentColor = '#9E1B32',
   showSubheadings = true,
@@ -387,7 +401,7 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
   onSaveHeader,
 }) => {
   const isAdmin = currentUser?.role === 'Admin';
-  const canEdit = isAdmin || currentUser?.role === 'Researcher';
+  const canEdit = isAdmin || Boolean(canEditProp);
   const [posts, setPosts] = useState<MentorshipPost[]>(() => {
     const saved = localStorage.getItem('ersl_professional_posts');
     if (saved) {
@@ -419,6 +433,28 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
       }
     } catch {}
     return initialProfLinks;
+  });
+
+  const [categoriesBySub, setCategoriesBySub] = useState<Record<string, string[]>>(() => {
+    try {
+      const saved = localStorage.getItem('ersl_prof_categories');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return {};
+  });
+
+  const [guideCategories, setGuideCategories] = useState<HubCategoryOption[]>(() => {
+    try {
+      const saved = localStorage.getItem('ersl_prof_guide_categories');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return initialProfGuideCategories;
   });
 
   const [activeSubSectionId, setActiveSubSectionId] = useState<string>('guides');
@@ -458,7 +494,12 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
         }
       });
 
-      getCloudData<{ subSections?: ProfSubSection[]; links?: ProfResourceLink[] }>('ersl_professional_hub').then(({ data }) => {
+      getCloudData<{
+        subSections?: ProfSubSection[];
+        links?: ProfResourceLink[];
+        categoriesBySub?: Record<string, string[]>;
+        guideCategories?: HubCategoryOption[];
+      }>('ersl_professional_hub').then(({ data }) => {
         if (!data) return;
         if (Array.isArray(data.subSections) && data.subSections.length > 0) {
           setSubSections(data.subSections);
@@ -467,6 +508,14 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
         if (Array.isArray(data.links) && data.links.length > 0) {
           setResourceLinks(data.links);
           try { localStorage.setItem('ersl_prof_links', JSON.stringify(data.links)); } catch {}
+        }
+        if (data.categoriesBySub && typeof data.categoriesBySub === 'object' && !Array.isArray(data.categoriesBySub)) {
+          setCategoriesBySub(data.categoriesBySub);
+          try { localStorage.setItem('ersl_prof_categories', JSON.stringify(data.categoriesBySub)); } catch {}
+        }
+        if (Array.isArray(data.guideCategories) && data.guideCategories.length > 0) {
+          setGuideCategories(data.guideCategories);
+          try { localStorage.setItem('ersl_prof_guide_categories', JSON.stringify(data.guideCategories)); } catch {}
         }
       });
     };
@@ -503,22 +552,28 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
   const syncHubToCloud = async (
     nextSubSections: ProfSubSection[],
     nextLinks: ProfResourceLink[],
-    options?: { deletedSubId?: string; deletedLinkId?: string }
+    nextCategoriesBySub: Record<string, string[]> = categoriesBySub,
+    nextGuideCategories: HubCategoryOption[] = guideCategories,
+    options?: { deletedSubId?: string; deletedLinkId?: string; skipMerge?: boolean }
   ) => {
     lastLocalEditAtRef.current = Date.now();
     try {
       localStorage.setItem('ersl_prof_subsections', JSON.stringify(nextSubSections));
       localStorage.setItem('ersl_prof_links', JSON.stringify(nextLinks));
+      localStorage.setItem('ersl_prof_categories', JSON.stringify(nextCategoriesBySub));
+      localStorage.setItem('ersl_prof_guide_categories', JSON.stringify(nextGuideCategories));
     } catch {}
 
     try {
       const { data: latestCloud } = await getCloudData<{ subSections?: ProfSubSection[]; links?: ProfResourceLink[] }>('ersl_professional_hub');
-      let finalSubs = options?.deletedSubId
-        ? nextSubSections
-        : mergeHubLists(latestCloud?.subSections, nextSubSections);
-      let finalLinks = options?.deletedLinkId
-        ? nextLinks
-        : mergeHubLists(latestCloud?.links, nextLinks);
+      let finalSubs =
+        options?.deletedSubId || options?.skipMerge
+          ? nextSubSections
+          : mergeHubLists(latestCloud?.subSections, nextSubSections);
+      let finalLinks =
+        options?.deletedLinkId || options?.skipMerge
+          ? nextLinks
+          : mergeHubLists(latestCloud?.links, nextLinks);
 
       if (options?.deletedSubId) {
         finalSubs = finalSubs.filter(s => s.id !== options.deletedSubId);
@@ -529,19 +584,22 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
 
       await setCloudData(
         'ersl_professional_hub',
-        { subSections: finalSubs, links: finalLinks },
+        {
+          subSections: finalSubs,
+          links: finalLinks,
+          categoriesBySub: nextCategoriesBySub,
+          guideCategories: nextGuideCategories,
+        },
         { updatedBy: currentUser?.name || currentUser?.email || 'Lab Member' }
       );
     } catch {}
   };
 
-  const handleAddSubSection = () => {
-    const label = prompt('New sub-section tab name (e.g., Datasets, Useful Links, Funding):')?.trim();
-    if (!label) return;
+  const handleAddSubSection = ({ label, icon }: { label: string; icon: string }) => {
     const newSub: ProfSubSection = {
       id: `prof-sub-${Date.now()}`,
       label,
-      icon: '📌',
+      icon,
       kind: 'links',
     };
     const next = [...subSections, newSub];
@@ -551,21 +609,147 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
     syncHubToCloud(next, resourceLinks);
   };
 
+  const handleEditSubSection = (subId: string, nextVal: { label: string; icon: string }) => {
+    const next = subSections.map(s => (s.id === subId ? { ...s, label: nextVal.label, icon: nextVal.icon } : s));
+    setSubSections(next);
+    syncHubToCloud(next, resourceLinks, categoriesBySub, guideCategories, { skipMerge: true });
+  };
+
   const handleDeleteSubSection = (sub: ProfSubSection) => {
     if (sub.id === 'guides') return;
     if (!confirm(`Delete sub-section "${sub.label}"?`)) return;
     const nextSubs = subSections.filter(s => s.id !== sub.id);
     const nextLinks = resourceLinks.filter(l => l.subSectionId !== sub.id);
+    const nextCats = { ...categoriesBySub };
+    delete nextCats[sub.id];
     setSubSections(nextSubs);
     setResourceLinks(nextLinks);
+    setCategoriesBySub(nextCats);
     if (activeSubSectionId === sub.id) setActiveSubSectionId('guides');
-    syncHubToCloud(nextSubs, nextLinks, { deletedSubId: sub.id });
+    syncHubToCloud(nextSubs, nextLinks, nextCats, guideCategories, { deletedSubId: sub.id });
   };
 
-  const openLinkModal = (existing?: ProfResourceLink) => {
+  // Link Category handlers
+  const handleAddLinkCategory = (subId: string, catName: string) => {
+    const clean = catName.trim();
+    if (!clean) return;
+    const existing = categoriesBySub[subId] || [];
+    if (existing.includes(clean)) return;
+    const nextCats = { ...categoriesBySub, [subId]: [...existing, clean] };
+    setCategoriesBySub(nextCats);
+    syncHubToCloud(subSections, resourceLinks, nextCats, guideCategories, { skipMerge: true });
+  };
+
+  const handleRenameLinkCategory = (subId: string, oldName: string, newName: string) => {
+    const cleanNew = newName.trim();
+    if (!cleanNew || cleanNew === oldName) return;
+    const prevList = categoriesBySub[subId] || [];
+    const mergedList = Array.from(
+      new Set([...prevList.map(c => (c === oldName ? cleanNew : c)), cleanNew])
+    ).filter(c => c !== oldName);
+    const nextCats = { ...categoriesBySub, [subId]: mergedList };
+    const nextLinks = resourceLinks.map(l =>
+      l.subSectionId === subId && (l.category || 'General') === oldName
+        ? { ...l, category: cleanNew }
+        : l
+    );
+    setCategoriesBySub(nextCats);
+    setResourceLinks(nextLinks);
+    syncHubToCloud(subSections, nextLinks, nextCats, guideCategories, { skipMerge: true });
+  };
+
+  const handleDeleteLinkCategory = (subId: string, catName: string) => {
+    const matching = resourceLinks.filter(
+      l => l.subSectionId === subId && (l.category || 'General') === catName
+    );
+    const msg =
+      matching.length > 0
+        ? `Remove category "${catName}"? Its ${matching.length} resource(s) will be moved to "General".`
+        : `Remove category "${catName}"?`;
+    if (!confirm(msg)) return;
+    const nextCats = {
+      ...categoriesBySub,
+      [subId]: (categoriesBySub[subId] || []).filter(c => c !== catName),
+    };
+    const nextLinks = resourceLinks.map(l =>
+      l.subSectionId === subId && (l.category || 'General') === catName
+        ? { ...l, category: 'General' }
+        : l
+    );
+    setCategoriesBySub(nextCats);
+    setResourceLinks(nextLinks);
+    syncHubToCloud(subSections, nextLinks, nextCats, guideCategories, { skipMerge: true });
+  };
+
+  // Mentorship Guide Category handlers
+  const allGuideCategories = useMemo(() => {
+    const map = new Map<string, HubCategoryOption>();
+    guideCategories.forEach(c => map.set(c.key, c));
+    posts.forEach(p => {
+      if (p.category && !map.has(p.category)) {
+        map.set(p.category, { key: p.category, label: p.categoryLabel || p.category, icon: '📄' });
+      }
+    });
+    return Array.from(map.values());
+  }, [guideCategories, posts]);
+
+  const handleAddGuideCategory = ({ label, icon }: { label: string; icon: string }) => {
+    const cleanLabel = label.trim();
+    if (!cleanLabel) return;
+    const key = `cat-${cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}-${Date.now().toString(36)}`;
+    const nextCats = [...allGuideCategories, { key, label: cleanLabel, icon: icon || '📚' }];
+    setGuideCategories(nextCats);
+    setActiveCategory(key);
+    syncHubToCloud(subSections, resourceLinks, categoriesBySub, nextCats, { skipMerge: true });
+  };
+
+  const handleEditGuideCategory = (key: string, nextVal: { label: string; icon: string }) => {
+    const cleanLabel = nextVal.label.trim();
+    if (!cleanLabel) return;
+    const nextCats = allGuideCategories.map(c =>
+      c.key === key ? { ...c, label: cleanLabel, icon: nextVal.icon || c.icon } : c
+    );
+    setGuideCategories(nextCats);
+    const updatedPosts = posts.map(p => (p.category === key ? { ...p, categoryLabel: cleanLabel } : p));
+    setPosts(updatedPosts);
+    try { localStorage.setItem('ersl_professional_posts', JSON.stringify(updatedPosts)); } catch {}
+    setCloudData('ersl_professional_posts', updatedPosts, { updatedBy: currentUser?.name || currentUser?.email || 'Lab Member' }).catch(() => {});
+    syncHubToCloud(subSections, resourceLinks, categoriesBySub, nextCats, { skipMerge: true });
+  };
+
+  const handleDeleteGuideCategory = (cat: HubCategoryOption) => {
+    const affected = posts.filter(p => p.category === cat.key);
+    const fallback = allGuideCategories.find(c => c.key !== cat.key) || { key: 'general', label: 'General Mentorship', icon: '📚' };
+    const msg =
+      affected.length > 0
+        ? `Remove guide category "${cat.label}"? Its ${affected.length} guide(s) will be moved to "${fallback.label}".`
+        : `Remove guide category "${cat.label}"?`;
+    if (!confirm(msg)) return;
+    const nextCats = allGuideCategories.filter(c => c.key !== cat.key);
+    if (affected.length > 0 && !nextCats.some(c => c.key === fallback.key)) {
+      nextCats.push(fallback);
+    }
+    setGuideCategories(nextCats);
+    if (affected.length > 0) {
+      const updatedPosts = posts.map(p =>
+        p.category === cat.key ? { ...p, category: fallback.key, categoryLabel: fallback.label } : p
+      );
+      setPosts(updatedPosts);
+      try { localStorage.setItem('ersl_professional_posts', JSON.stringify(updatedPosts)); } catch {}
+      setCloudData('ersl_professional_posts', updatedPosts, { updatedBy: currentUser?.name || currentUser?.email || 'Lab Member' }).catch(() => {});
+    }
+    if (activeCategory === cat.key) setActiveCategory('all');
+    syncHubToCloud(subSections, resourceLinks, categoriesBySub, nextCats, { skipMerge: true });
+  };
+
+  const openLinkModal = (existing?: ProfResourceLink, defaultCategory?: string) => {
     setEditingLink(existing || null);
     setLinkTitle(existing?.title || '');
-    setLinkCategory(existing?.category || 'General');
+    setLinkCategory(
+      existing?.category ||
+        defaultCategory ||
+        (activeLinkCategory !== 'all' ? activeLinkCategory : 'General')
+    );
     setLinkDesc(existing?.description || '');
     setLinkUrl(existing?.url || '');
     setLinkBoxUrl(existing?.boxUrl || '');
@@ -576,10 +760,12 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
   const handleSaveResourceLink = (e: React.FormEvent) => {
     e.preventDefault();
     if (!linkTitle.trim() || (!linkUrl.trim() && !linkBoxUrl.trim())) return;
+    const catName = linkCategory.trim() || 'General';
+    const targetSubId = editingLink?.subSectionId || activeSubSectionId;
     const saved: ProfResourceLink = {
       id: editingLink?.id || `pl-${Date.now()}`,
-      subSectionId: editingLink?.subSectionId || activeSubSectionId,
-      category: linkCategory.trim() || 'General',
+      subSectionId: targetSubId,
+      category: catName,
       title: linkTitle.trim(),
       description: linkDesc.trim(),
       url: (linkUrl.trim() || linkBoxUrl.trim()),
@@ -589,8 +775,15 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
     const nextLinks = editingLink
       ? resourceLinks.map(l => (l.id === editingLink.id ? saved : l))
       : [saved, ...resourceLinks];
+    const existingSubCats = categoriesBySub[targetSubId] || [];
+    const nextCats = existingSubCats.includes(catName)
+      ? categoriesBySub
+      : { ...categoriesBySub, [targetSubId]: [...existingSubCats, catName] };
     setResourceLinks(nextLinks);
-    syncHubToCloud(subSections, nextLinks);
+    setCategoriesBySub(nextCats);
+    syncHubToCloud(subSections, nextLinks, nextCats, guideCategories, {
+      skipMerge: Boolean(editingLink),
+    });
     setLinkModalOpen(false);
     setEditingLink(null);
   };
@@ -599,7 +792,7 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
     if (!confirm('Delete this resource link?')) return;
     const nextLinks = resourceLinks.filter(l => l.id !== id);
     setResourceLinks(nextLinks);
-    syncHubToCloud(subSections, nextLinks, { deletedLinkId: id });
+    syncHubToCloud(subSections, nextLinks, categoriesBySub, guideCategories, { deletedLinkId: id });
   };
 
   const handleDeletePost = (id: string, title: string) => {
@@ -613,11 +806,12 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedPost, setSelectedPost] = useState<MentorshipPost | null>(null);
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
+  const [editingPost, setEditingPost] = useState<MentorshipPost | null>(null);
   const [downloadSuccessMessage, setDownloadSuccessMessage] = useState<string | null>(null);
 
-  // New Post Form State (for Admin)
+  // Post Form State (Create & Edit)
   const [newTitle, setNewTitle] = useState('');
-  const [newCategory, setNewCategory] = useState<MentorshipPost['category']>('guidance');
+  const [newCategory, setNewCategory] = useState<string>('guidance');
   const [newLead, setNewLead] = useState('');
   const [newSectionHeading, setNewSectionHeading] = useState('');
   const [newSectionBody, setNewSectionBody] = useState('');
@@ -627,15 +821,21 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const categories = [
-    { key: 'all', label: 'All Mentorship Posts' },
-    { key: 'guidance', label: '📚 Paper Writing & Formatting' },
-    { key: 'peer_review', label: '✍️ Reviewer Rebuttals & Responses' },
-    { key: 'grants', label: '🎓 NASA & NSF Fellowship Grants' },
-    { key: 'open_science', label: '💻 Open Science & GitHub/Conda' },
-    { key: 'conferences', label: '📢 AGU & IGARSS Posters & Talks' },
-    { key: 'careers', label: '🚀 Academic & Lab Careers' },
-  ];
+  const openPostModal = (existing?: MentorshipPost) => {
+    setEditingPost(existing || null);
+    setNewTitle(existing?.title || '');
+    setNewCategory(
+      existing?.category ||
+        (activeCategory !== 'all' ? activeCategory : allGuideCategories[0]?.key || 'guidance')
+    );
+    setNewLead(existing?.lead || '');
+    setNewSectionHeading(existing?.sections?.[0]?.heading || '');
+    setNewSectionBody(existing?.sections?.[0]?.body || '');
+    setNewTags((existing?.tags || []).join(', '));
+    setNewAttachments(existing?.attachments || []);
+    setPendingBoxUrl('');
+    setShowAddModal(true);
+  };
 
   const filteredPosts = useMemo(() => {
     return posts.filter(post => {
@@ -745,55 +945,67 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
     setPendingBoxUrl('');
   };
 
-  const handleCreatePost = (e: React.FormEvent) => {
+  const handleSavePost = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !newLead.trim()) return;
 
-    const categoryLabels: Record<string, string> = {
-      guidance: 'Manuscript Masterclass',
-      peer_review: 'Reviewer Rebuttal Toolkit',
-      grants: 'Grant Proposal Blueprint',
-      open_science: 'Open Science Standard',
-      conferences: 'Symposia & Presentations',
-      careers: 'Career Pathways'
-    };
-
-    const newPost: MentorshipPost = {
-      id: `post-${Date.now()}`,
+    const chosenCat = allGuideCategories.find(c => c.key === newCategory);
+    const savedPost: MentorshipPost = {
+      id: editingPost?.id || `post-${Date.now()}`,
       category: newCategory,
-      categoryLabel: categoryLabels[newCategory] || 'Mentorship Guide',
+      categoryLabel: chosenCat?.label || editingPost?.categoryLabel || 'Mentorship Guide',
       title: newTitle.trim(),
-      author: currentUser?.name ? `${currentUser.name} (${currentUser.role})` : 'ERSL Mentorship Committee',
-      date: 'Published ' + new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-      readTime: '5 min read',
+      author:
+        editingPost?.author ||
+        (currentUser?.name ? `${currentUser.name} (${currentUser.role})` : 'ERSL Mentorship Committee'),
+      date:
+        editingPost
+          ? 'Updated ' + new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+          : 'Published ' + new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+      readTime: editingPost?.readTime || '5 min read',
       lead: newLead.trim(),
       sections: [
         {
-          heading: newSectionHeading.trim() || 'Key Guidelines & Best Practices',
+          heading: newSectionHeading.trim() || editingPost?.sections?.[0]?.heading || 'Key Guidelines & Best Practices',
           body: newSectionBody.trim() || newLead.trim(),
-          keyTips: ['Carefully review the attached template and documentation before implementation.']
-        }
+          keyTips:
+            editingPost?.sections?.[0]?.keyTips || [
+              'Carefully review the attached template and documentation before implementation.',
+            ],
+        },
+        ...(editingPost?.sections?.slice(1) || []),
       ],
       attachments: newAttachments,
-      tags: newTags.split(',').map(t => t.trim()).filter(Boolean)
+      tags: newTags.split(',').map(t => t.trim()).filter(Boolean),
     };
 
     lastLocalEditAtRef.current = Date.now();
-    const updated = [newPost, ...posts];
+    const updated = editingPost
+      ? posts.map(p => (p.id === editingPost.id ? savedPost : p))
+      : [savedPost, ...posts];
     setPosts(updated);
     try { localStorage.setItem('ersl_professional_posts', JSON.stringify(updated)); } catch {}
     (async () => {
       try {
-        const { data: latestCloud } = await getCloudData<MentorshipPost[]>('ersl_professional_posts');
-        const basePosts = Array.isArray(latestCloud) ? latestCloud : posts;
-        const mergedPosts = basePosts.some(p => p.id === newPost.id) ? basePosts : [newPost, ...basePosts];
-        setPosts(mergedPosts);
-        try { localStorage.setItem('ersl_professional_posts', JSON.stringify(mergedPosts)); } catch {}
-        await setCloudData('ersl_professional_posts', mergedPosts, { updatedBy: currentUser?.name || currentUser?.email || 'Lab Mentor' });
+        if (editingPost) {
+          await setCloudData('ersl_professional_posts', updated, {
+            updatedBy: currentUser?.name || currentUser?.email || 'Lab Mentor',
+          });
+        } else {
+          const { data: latestCloud } = await getCloudData<MentorshipPost[]>('ersl_professional_posts');
+          const basePosts = Array.isArray(latestCloud) ? latestCloud : posts;
+          const mergedPosts = basePosts.some(p => p.id === savedPost.id) ? basePosts : [savedPost, ...basePosts];
+          setPosts(mergedPosts);
+          try { localStorage.setItem('ersl_professional_posts', JSON.stringify(mergedPosts)); } catch {}
+          await setCloudData('ersl_professional_posts', mergedPosts, {
+            updatedBy: currentUser?.name || currentUser?.email || 'Lab Mentor',
+          });
+        }
       } catch {}
     })();
 
     // Reset Form
+    setEditingPost(null);
     setNewTitle('');
     setNewLead('');
     setNewSectionHeading('');
@@ -854,12 +1066,12 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
         canEdit={canEditHeader || isAdmin}
         onSave={onSaveHeader}
         actions={
-          isAdmin ? (
+          canEdit ? (
             <>
               {activeSubSectionId === 'guides' ? (
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(true)}
+                  onClick={() => openPostModal()}
                   style={{ color: accentColor }}
                   className="bg-white hover:bg-red-50 text-xs font-extrabold px-3.5 py-2 rounded-lg shadow-xs transition-all flex items-center space-x-1.5 cursor-pointer"
                 >
@@ -882,59 +1094,25 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
         }
       />
 
-      {/* Sub-Section Tabs Bar */}
-      <div className="bg-white rounded-2xl border border-gray-200 px-5 py-3.5 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          {subSections.map(sub => {
-            const count = sub.id === 'guides'
-              ? posts.length
-              : resourceLinks.filter(l => l.subSectionId === sub.id).length;
-            const active = activeSubSectionId === sub.id;
-            return (
-              <div key={sub.id} className="flex items-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveSubSectionId(sub.id);
-                    setActiveLinkCategory('all');
-                  }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    active
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'bg-slate-50 text-slate-700 border border-gray-200 hover:border-[#9E1B32] hover:text-[#9E1B32]'
-                  }`}
-                >
-                  <span>{sub.icon}</span>
-                  <span>{sub.label}</span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${active ? 'bg-white/20 text-white' : 'bg-white text-gray-500 border border-gray-200'}`}>
-                    {count}
-                  </span>
-                </button>
-                {isAdmin && sub.id !== 'guides' && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteSubSection(sub)}
-                    title={`Delete sub-section "${sub.label}"`}
-                    className="ml-1 p-1 text-gray-400 hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={handleAddSubSection}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold border border-dashed border-gray-300 text-gray-600 hover:border-[#9E1B32] hover:text-[#9E1B32] cursor-pointer flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Sub-Section</span>
-            </button>
-          )}
-        </div>
-      </div>
+      {/* Editable Sub-Section Tabs Bar */}
+      <SubSectionTabsBar
+        subSections={subSections}
+        activeSubSectionId={activeSubSectionId}
+        primarySubSectionId="guides"
+        canEdit={canEdit}
+        getCount={sub =>
+          sub.id === 'guides'
+            ? posts.length
+            : resourceLinks.filter(l => l.subSectionId === sub.id).length
+        }
+        onSelect={id => {
+          setActiveSubSectionId(id);
+          setActiveLinkCategory('all');
+        }}
+        onAddSubSection={handleAddSubSection}
+        onEditSubSection={handleEditSubSection}
+        onDeleteSubSection={handleDeleteSubSection}
+      />
 
       {/* Search Bar */}
       <div className="relative">
@@ -959,186 +1137,38 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
         )}
       </div>
 
-      {activeSubSectionId !== 'guides' ? (() => {
-        const subLinks = resourceLinks.filter(l => l.subSectionId === activeSubSectionId);
-        const linkCats = Array.from(new Set(subLinks.map(l => l.category || 'General')));
-        const q = searchQuery.toLowerCase().trim();
-        const visibleLinks = subLinks.filter(l => {
-          const matchesCat = activeLinkCategory === 'all' || (l.category || 'General') === activeLinkCategory;
-          const matchesQ = !q ||
-            l.title.toLowerCase().includes(q) ||
-            l.description.toLowerCase().includes(q) ||
-            l.category.toLowerCase().includes(q) ||
-            (l.tags || []).some(t => t.toLowerCase().includes(q));
-          return matchesCat && matchesQ;
-        });
-
-        // Group visible links by category for category-wise display
-        const grouped: Record<string, ProfResourceLink[]> = {};
-        visibleLinks.forEach(item => {
-          const cat = item.category || 'General';
-          if (!grouped[cat]) grouped[cat] = [];
-          grouped[cat].push(item);
-        });
-
-        return (
-          <div className="space-y-5">
-            {/* Category Filter Pills */}
-            <div className="flex flex-wrap items-center gap-2 pb-1 border-b border-gray-100">
-              <button
-                type="button"
-                onClick={() => setActiveLinkCategory('all')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activeLinkCategory === 'all'
-                    ? 'bg-[#9E1B32] text-white shadow-xs'
-                    : 'bg-white text-slate-700 border border-gray-200 hover:border-[#9E1B32]'
-                }`}
-              >
-                All Categories ({subLinks.length})
-              </button>
-              {linkCats.map(cat => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setActiveLinkCategory(cat)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    activeLinkCategory === cat
-                      ? 'bg-[#9E1B32] text-white shadow-xs'
-                      : 'bg-white text-slate-700 border border-gray-200 hover:border-[#9E1B32]'
-                  }`}
-                >
-                  {cat} ({subLinks.filter(l => (l.category || 'General') === cat).length})
-                </button>
-              ))}
-            </div>
-
-            {Object.keys(grouped).length === 0 ? (
-              <div className="text-center py-12 bg-white rounded-2xl border border-gray-200 p-6">
-                <Compass className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                <p className="text-sm font-bold text-gray-700">No items in this category yet.</p>
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => openLinkModal()}
-                    className="mt-3 px-4 py-2 bg-[#9E1B32] text-white text-xs font-bold rounded-lg cursor-pointer"
-                  >
-                    + Add Link / Database
-                  </button>
-                )}
-              </div>
-            ) : (
-              Object.entries(grouped).map(([categoryName, items]) => (
-                <div key={categoryName} className="space-y-2">
-                  <div className="flex items-center justify-between border-l-4 border-[#9E1B32] pl-2.5">
-                    <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#9E1B32]">
-                      {categoryName}
-                    </h3>
-                    <span className="text-[11px] font-semibold text-gray-400">
-                      {items.length} resource{items.length !== 1 ? 's' : ''}
-                    </span>
-                  </div>
-                  <div className="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100 overflow-hidden shadow-2xs">
-                    {items.map(item => {
-                      const isLocal = Boolean(item.url && isSafeDataDocumentUrl(item.url));
-                      const safeUrl = item.url ? sanitizeExternalUrl(item.url) : '';
-                      const safeBox = item.boxUrl ? sanitizeExternalUrl(item.boxUrl) : '';
-                      return (
-                        <div
-                          key={item.id}
-                          className="px-3.5 py-2 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors"
-                        >
-                          <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                            {isLocal ? (
-                              <button
-                                type="button"
-                                onClick={() => openOrDownloadResource(item.url, item.title)}
-                                className="text-xs sm:text-sm font-extrabold text-[#9E1B32] hover:underline inline-flex items-center gap-1 cursor-pointer text-left"
-                              >
-                                <span>{item.title}</span>
-                                <Download className="w-3 h-3 shrink-0" />
-                              </button>
-                            ) : safeUrl ? (
-                              <a
-                                href={safeUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-xs sm:text-sm font-extrabold text-[#9E1B32] hover:underline inline-flex items-center gap-1"
-                              >
-                                <span>{item.title}</span>
-                                <ExternalLink className="w-3 h-3 shrink-0" />
-                              </a>
-                            ) : (
-                              <span className="text-xs sm:text-sm font-extrabold text-slate-900">{item.title}</span>
-                            )}
-                            {safeBox && (
-                              <a
-                                href={safeBox}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100"
-                              >
-                                <FolderGit2 className="w-3 h-3" /> Box
-                              </a>
-                            )}
-                            {item.description && (
-                              <span className="text-[11px] text-gray-500 truncate max-w-xl">
-                                — {item.description}
-                              </span>
-                            )}
-                            {(item.tags || []).slice(0, 3).map(t => (
-                              <span key={t} className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
-                                #{t}
-                              </span>
-                            ))}
-                          </div>
-                          {isAdmin && (
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => openLinkModal(item)}
-                                className="p-1 text-gray-400 hover:text-blue-600 cursor-pointer"
-                                title="Edit link"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteResourceLink(item.id)}
-                                className="p-1 text-gray-400 hover:text-red-600 cursor-pointer"
-                                title="Delete link"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        );
-      })() : (
+      {activeSubSectionId !== 'guides' ? (
+        <KnowledgeLinksSection
+          subSection={subSections.find(s => s.id === activeSubSectionId) || subSections[0]}
+          resourceLinks={resourceLinks}
+          customCategories={categoriesBySub[activeSubSectionId] || []}
+          searchQuery={searchQuery}
+          activeCategory={activeLinkCategory}
+          canEdit={canEdit}
+          onSelectCategory={setActiveLinkCategory}
+          onAddCategory={handleAddLinkCategory}
+          onRenameCategory={handleRenameLinkCategory}
+          onDeleteCategory={handleDeleteLinkCategory}
+          onOpenLinkModal={openLinkModal}
+          onDeleteLink={handleDeleteResourceLink}
+        />
+      ) : (
       <>
-      {/* Category Pill Buttons */}
-      <div className="flex flex-wrap gap-2 pb-1 border-b border-gray-100">
-        {categories.map(cat => (
-          <button
-            key={cat.key}
-            type="button"
-            onClick={() => setActiveCategory(cat.key)}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeCategory === cat.key
-                ? 'bg-[#9E1B32] text-white shadow-xs'
-                : 'bg-white text-slate-700 border border-gray-200 hover:border-[#9E1B32] hover:text-[#9E1B32]'
-            }`}
-          >
-            {cat.label}
-          </button>
-        ))}
-      </div>
+      {/* Editable Guide Category Pill Buttons */}
+      <CategoryFilterBar
+        allLabel="All Mentorship Posts"
+        totalCount={posts.length}
+        categories={allGuideCategories.map(c => ({
+          ...c,
+          count: posts.filter(p => p.category === c.key).length,
+        }))}
+        activeCategoryKey={activeCategory}
+        canEdit={canEdit}
+        onSelect={setActiveCategory}
+        onAddCategory={handleAddGuideCategory}
+        onEditCategory={handleEditGuideCategory}
+        onDeleteCategory={handleDeleteGuideCategory}
+      />
 
       {/* Blog Posts Feed */}
       <div className="space-y-6">
@@ -1168,14 +1198,23 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
                   <span className="text-[11px] text-gray-500 font-medium">
                     {post.date}
                   </span>
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeletePost(post.id, post.title)}
-                      className="ml-2 text-[10px] text-red-600 hover:underline font-bold cursor-pointer inline-flex items-center gap-0.5"
-                    >
-                      <Trash2 className="w-3 h-3" /> Delete
-                    </button>
+                  {canEdit && (
+                    <div className="ml-2 inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openPostModal(post)}
+                        className="text-[10px] text-blue-600 hover:underline font-bold cursor-pointer inline-flex items-center gap-0.5"
+                      >
+                        <Edit2 className="w-3 h-3" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePost(post.id, post.title)}
+                        className="text-[10px] text-red-600 hover:underline font-bold cursor-pointer inline-flex items-center gap-0.5"
+                      >
+                        <Trash2 className="w-3 h-3" /> Delete
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="flex items-center text-[11px] text-gray-500 font-semibold">
@@ -1432,21 +1471,30 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
         </div>
       )}
 
-      {/* CREATE NEW POST MODAL (FOR ADMIN) */}
-      {showAddModal && isAdmin && (
+      {/* CREATE / EDIT POST MODAL */}
+      {showAddModal && canEdit && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
           <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] shadow-2xl flex flex-col border border-gray-100 overflow-hidden text-left">
             <div className="p-5 border-b border-gray-100 flex items-center justify-between bg-slate-50">
               <div className="flex items-center space-x-2">
                 <Plus className="w-5 h-5 text-[#9E1B32]" />
-                <h3 className="font-extrabold text-slate-800 text-base">Publish New Mentorship Guide & Attach Files</h3>
+                <h3 className="font-extrabold text-slate-800 text-base">
+                  {editingPost ? 'Edit Mentorship Guide & Attachments' : 'Publish New Mentorship Guide & Attach Files'}
+                </h3>
               </div>
-              <button onClick={() => setShowAddModal(false)} className="text-gray-400 hover:text-gray-600 p-1 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddModal(false);
+                  setEditingPost(null);
+                }}
+                className="text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreatePost} className="p-6 overflow-y-auto space-y-4 flex-1 text-xs">
+            <form onSubmit={handleSavePost} className="p-6 overflow-y-auto space-y-4 flex-1 text-xs">
               <div>
                 <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">Guide Title</label>
                 <input
@@ -1464,15 +1512,14 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
                   <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">Category</label>
                   <select
                     value={newCategory}
-                    onChange={e => setNewCategory(e.target.value as any)}
+                    onChange={e => setNewCategory(e.target.value)}
                     className="w-full text-xs p-2.5 border rounded-lg focus:outline-none focus:border-[#9E1B32] bg-white cursor-pointer font-bold text-slate-800"
                   >
-                    <option value="guidance">📚 Manuscript Masterclass</option>
-                    <option value="peer_review">✍️ Reviewer Rebuttal Toolkit</option>
-                    <option value="grants">🎓 Grant Proposal Blueprint</option>
-                    <option value="open_science">💻 Open Science & Code Archiving</option>
-                    <option value="conferences">📢 Symposia & Presentations</option>
-                    <option value="careers">🚀 Career Pathways</option>
+                    {allGuideCategories.map(cat => (
+                      <option key={cat.key} value={cat.key}>
+                        {cat.icon ? `${cat.icon} ` : ''}{cat.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -1621,7 +1668,10 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
               <div className="flex justify-end space-x-2 pt-3 border-t border-gray-100">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={() => {
+                    setShowAddModal(false);
+                    setEditingPost(null);
+                  }}
                   className="px-4 py-2 border rounded-lg text-gray-600 hover:bg-gray-50 cursor-pointer font-bold"
                 >
                   Cancel
@@ -1630,7 +1680,7 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
                   type="submit"
                   className="px-5 py-2 bg-[#9E1B32] hover:bg-red-800 text-white rounded-lg font-bold cursor-pointer transition-colors shadow-xs"
                 >
-                  Publish Mentorship Post
+                  {editingPost ? 'Update Mentorship Guide' : 'Publish Mentorship Post'}
                 </button>
               </div>
             </form>
@@ -1639,112 +1689,35 @@ export const ProfessionalDevelopment: React.FC<{ currentUser?: UserType | null }
       )}
 
       {/* ADD / EDIT LINK & DATABASE MODAL */}
-      {linkModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-gray-100 overflow-hidden text-left">
-            <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-slate-50">
-              <h3 className="text-sm font-extrabold text-slate-900">
-                {editingLink ? 'Edit Resource / Database Link' : 'Add Resource / Database Link'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => { setLinkModalOpen(false); setEditingLink(null); }}
-                className="p-1 text-gray-400 hover:text-gray-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveResourceLink} className="p-5 space-y-3.5 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-gray-700 mb-1">Category *</label>
-                  <input
-                    required
-                    type="text"
-                    value={linkCategory}
-                    onChange={e => setLinkCategory(e.target.value)}
-                    placeholder="e.g., Hydrological Databases, Satellite Portals"
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#9E1B32]"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-gray-700 mb-1">Title *</label>
-                  <input
-                    required
-                    type="text"
-                    value={linkTitle}
-                    onChange={e => setLinkTitle(e.target.value)}
-                    placeholder="e.g., NASA Earthdata Search"
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#9E1B32]"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">Description</label>
-                <textarea
-                  rows={2}
-                  value={linkDesc}
-                  onChange={e => setLinkDesc(e.target.value)}
-                  placeholder="Brief note on how ERSL researchers use this resource..."
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#9E1B32]"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">Primary URL or Uploaded File *</label>
-                <input
-                  type="text"
-                  value={linkUrl.startsWith('data:') ? '' : linkUrl}
-                  onChange={e => setLinkUrl(e.target.value)}
-                  placeholder="https://... or upload a local file / screenshot below"
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#9E1B32]"
-                />
-                <BoxUploadButton
-                  destination="general"
-                  label="Upload Local Document / Image"
-                  currentValue={linkUrl}
-                  onClear={() => setLinkUrl('')}
-                  onUploaded={(url) => setLinkUrl(url)}
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-sky-800 mb-1">UA Box Folder / File Link (Optional)</label>
-                <input
-                  type="text"
-                  value={linkBoxUrl}
-                  onChange={e => setLinkBoxUrl(e.target.value)}
-                  placeholder="https://ua.box.com/s/..."
-                  className="w-full px-3 py-2 border border-sky-200 rounded-lg focus:outline-none focus:border-sky-500"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">Tags (comma separated)</label>
-                <input
-                  type="text"
-                  value={linkTags}
-                  onChange={e => setLinkTags(e.target.value)}
-                  placeholder="MODIS, USGS, Python, Datasets"
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#9E1B32]"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => { setLinkModalOpen(false); setEditingLink(null); }}
-                  className="px-4 py-2 border border-gray-200 rounded-lg text-gray-600 font-bold hover:bg-gray-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-[#9E1B32] text-white rounded-lg font-bold hover:bg-red-800 cursor-pointer"
-                >
-                  Save to Cloud
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <ResourceLinkModal
+        open={linkModalOpen}
+        editingLink={editingLink}
+        availableCategories={Array.from(
+          new Set([
+            ...(categoriesBySub[activeSubSectionId] || []),
+            ...resourceLinks
+              .filter(l => l.subSectionId === activeSubSectionId)
+              .map(l => l.category || 'General'),
+          ])
+        ).filter(Boolean)}
+        linkTitle={linkTitle}
+        linkCategory={linkCategory}
+        linkDesc={linkDesc}
+        linkUrl={linkUrl}
+        linkBoxUrl={linkBoxUrl}
+        linkTags={linkTags}
+        onChangeTitle={setLinkTitle}
+        onChangeCategory={setLinkCategory}
+        onChangeDesc={setLinkDesc}
+        onChangeUrl={setLinkUrl}
+        onChangeBoxUrl={setLinkBoxUrl}
+        onChangeTags={setLinkTags}
+        onClose={() => {
+          setLinkModalOpen(false);
+          setEditingLink(null);
+        }}
+        onSubmit={handleSaveResourceLink}
+      />
 
     </div>
   );

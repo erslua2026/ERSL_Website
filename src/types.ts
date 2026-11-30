@@ -365,8 +365,11 @@ export interface TeachingMaterial {
   id: string;
   title: string;
   course: string;
+  category?: string;
   description: string;
   link?: string;
+  boxUrl?: string;
+  tags?: string[];
   updatedAt: string;
 }
 
