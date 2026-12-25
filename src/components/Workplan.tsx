@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { 
   Plus, Trash2, MessageSquare, AlertTriangle, Bell, Calendar as CalendarIcon, 
-  List, ChevronLeft, ChevronRight, User as UserIcon, CheckCircle2, Clock, TrendingUp, Send, Check,
+  List, Layers, ListChecks, Edit2, ChevronLeft, ChevronRight, User as UserIcon, CheckCircle2, Clock, TrendingUp, Send, Check,
   Paperclip, FileText, File as FileIcon, Download, ExternalLink, X, FolderGit2, Image as ImageIcon,
   Maximize2, UploadCloud, Mail
 } from 'lucide-react';
@@ -15,6 +15,8 @@ import {
   addWeeksToYmd,
   buildWeeklyPlanMarkdown,
   formatWeekRangeLabel,
+  getTaskWeekStartsYmd,
+  getWeekBadgeLabel,
   getWeekClassification,
   getWeekStartYmd,
   isWorkplanLocallyDirty,
@@ -25,7 +27,9 @@ import {
   sortWeekStartsRolling,
   syncWeeklyPlanSnapshotToBox,
   WORKPLAN_UPDATED_EVENT,
+  WorkplanSubTask,
 } from '../lib/workplanUtils';
+import { TaskSubtasksPanel } from './TaskSubtasksPanel';
 import { WeeklyPlanSection } from './WeeklyPlanSection';
 
 type Status = 'not_started' | 'in_progress' | 'completed' | 'discuss_with_liu';
@@ -39,6 +43,7 @@ interface Task {
   status: Status;
   week_start?: string | null;
   created_at?: string | null;
+  subtasks?: WorkplanSubTask[];
 }
 
 interface Comment {
@@ -165,8 +170,8 @@ export const Workplan: React.FC<{
   const [people, setPeople] = useState<Profile[]>([]);
   const [comments, setComments] = useState<Record<string, Comment[]>>({});
   
-  // View mode switcher: List vs Calendar
-  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+  // View mode switcher: Weekly-wise vs Task-wise vs Calendar
+  const [viewMode, setViewMode] = useState<'list' | 'task' | 'calendar'>('list');
 
   // Filter: Admin can filter by member ('all' or specific ID), regular members are locked to their own ID
   const [filterOwner, setFilterOwner] = useState<string>(isAdmin ? 'all' : (currentUser?.id || ''));
@@ -191,6 +196,11 @@ export const Workplan: React.FC<{
   const currentWeekStart = getWeekStartYmd();
   const [expandedWeeks, setExpandedWeeks] = useState<Record<string, boolean>>({});
   const [boxSyncByWeek, setBoxSyncByWeek] = useState<Record<string, 'idle' | 'syncing' | 'synced' | 'error'>>({});
+  const [editingDueTaskId, setEditingDueTaskId] = useState<string | null>(null);
+  const [showFormSubtasks, setShowFormSubtasks] = useState(false);
+  const [draftFormSubtasks, setDraftFormSubtasks] = useState<WorkplanSubTask[]>([]);
+  const [draftSubTitle, setDraftSubTitle] = useState('');
+  const [draftSubDueDate, setDraftSubDueDate] = useState('');
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -477,7 +487,15 @@ export const Workplan: React.FC<{
       const discuss = memberTasks.filter(t => t.status === 'discuss_with_liu').length;
       const overdue = memberTasks.filter(t => {
         const d = daysUntil(t.due_date);
-        return t.status !== 'completed' && d !== null && d < 0;
+        const parentOverdue = t.status !== 'completed' && d !== null && d < 0;
+        const subOverdue = Boolean(
+          Array.isArray(t.subtasks) &&
+            t.subtasks.some(s => {
+              const sd = daysUntil(s.due_date);
+              return s.status !== 'completed' && sd !== null && sd < 0;
+            })
+        );
+        return parentOverdue || subOverdue;
       }).length;
       const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
       return {
@@ -516,6 +534,21 @@ export const Workplan: React.FC<{
     return out;
   };
 
+  const handleAddDraftFormSubtask = () => {
+    if (!draftSubTitle.trim()) return;
+    setDraftFormSubtasks(prev => [
+      ...prev,
+      {
+        id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: draftSubTitle.trim(),
+        due_date: draftSubDueDate || null,
+        status: 'not_started',
+      },
+    ]);
+    setDraftSubTitle('');
+    setDraftSubDueDate('');
+  };
+
   const addTask = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -527,6 +560,18 @@ export const Workplan: React.FC<{
     const recipientEmail = assignedMember?.email?.trim() || '';
     const recipientName = assignedMember?.name || 'Lab Member';
 
+    const pendingSubtasks: WorkplanSubTask[] = draftSubTitle.trim()
+      ? [
+          ...draftFormSubtasks,
+          {
+            id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title: draftSubTitle.trim(),
+            due_date: draftSubDueDate || null,
+            status: 'not_started',
+          },
+        ]
+      : draftFormSubtasks;
+
     const targetWeek = form.due_date ? getWeekStartYmd(form.due_date) : (form.week_start || currentWeekStart);
     const newTask: Task = {
       id: 'task-' + Date.now(),
@@ -536,7 +581,8 @@ export const Workplan: React.FC<{
       week_start: targetWeek,
       created_at: new Date().toISOString(),
       owner_id: targetOwner,
-      status: 'not_started'
+      status: 'not_started',
+      ...(pendingSubtasks.length > 0 ? { subtasks: pendingSubtasks } : {}),
     };
 
     // Optimistic local add & merge-safe cloud sync (never drops concurrent members' tasks/comments)
@@ -579,6 +625,10 @@ export const Workplan: React.FC<{
 
     setExpandedWeeks(prev => ({ ...prev, [targetWeek]: true }));
     setForm({ ...form, title: '', description: '', due_date: '' });
+    setDraftFormSubtasks([]);
+    setDraftSubTitle('');
+    setDraftSubDueDate('');
+    setShowFormSubtasks(false);
     setIsSubmitting(false);
   };
 
@@ -589,6 +639,10 @@ export const Workplan: React.FC<{
     setTasks(updated);
     try { localStorage.setItem('ersl_tasks', JSON.stringify(updated)); } catch {}
     mirrorTaskToStudentWorkspaces('update', id, patch);
+
+    if (patch.week_start) {
+      setExpandedWeeks(prev => ({ ...prev, [patch.week_start!]: true }));
+    }
 
     if (activeTaskModal && activeTaskModal.id === id) {
       setActiveTaskModal(prev => prev ? { ...prev, ...patch } : null);
@@ -795,16 +849,30 @@ export const Workplan: React.FC<{
 
   const weeklyBuckets = useMemo(() => {
     const keys = new Set<string>([currentWeekStart]);
-    visible.forEach(t => keys.add(resolveTaskWeekStartYmd(t)));
+    visible.forEach(t => getTaskWeekStartsYmd(t).forEach(w => keys.add(w)));
     const sorted = sortWeekStartsRolling(keys, currentWeekStart);
     return sorted.map(weekStartYmd => {
-      const weekTasks = visible.filter(t => resolveTaskWeekStartYmd(t) === weekStartYmd);
+      const weekTasks = visible.filter(t => getTaskWeekStartsYmd(t).includes(weekStartYmd));
       const totalCount = weekTasks.length;
       const doneCount = weekTasks.filter(t => t.status === 'completed').length;
       const activeCount = weekTasks.filter(t => t.status !== 'completed').length;
       const overdueCount = weekTasks.filter(t => {
         const d = daysUntil(t.due_date);
-        return t.status !== 'completed' && d !== null && d < 0;
+        const parentOverdue = t.status !== 'completed' && d !== null && d < 0;
+        const subOverdue = Boolean(
+          Array.isArray(t.subtasks) &&
+            t.subtasks.some(s => {
+              const sd = daysUntil(s.due_date);
+              return (
+                s.status !== 'completed' &&
+                s.due_date &&
+                getWeekStartYmd(s.due_date) === weekStartYmd &&
+                sd !== null &&
+                sd < 0
+              );
+            })
+        );
+        return parentOverdue || subOverdue;
       }).length;
       return {
         weekStartYmd,
@@ -889,6 +957,7 @@ export const Workplan: React.FC<{
           due_date: t.due_date,
           status: t.status,
           ownerName: nameOf(t.owner_id),
+          subtasks: t.subtasks,
         })),
       });
 
@@ -907,12 +976,19 @@ export const Workplan: React.FC<{
   // Automatic weekly UA Box update for active current week when tasks change
   useEffect(() => {
     if (!currentUser?.id) return;
-    const activeWeekTasks = visible.filter(t => resolveTaskWeekStartYmd(t) === currentWeekStart);
+    const activeWeekTasks = visible.filter(t => getTaskWeekStartsYmd(t).includes(currentWeekStart));
     if (activeWeekTasks.length === 0) return;
 
     const scopeKey = !isAdmin ? currentUser.id : filterOwner;
     const sig = JSON.stringify(
-      activeWeekTasks.map(t => `${t.id}|${t.title}|${t.status}|${t.due_date || ''}|${t.description || ''}`)
+      activeWeekTasks.map(t => ({
+        id: t.id,
+        title: t.title,
+        status: t.status,
+        due_date: t.due_date || '',
+        description: t.description || '',
+        subtasks: t.subtasks || [],
+      }))
     );
     let prevSig = '';
     try {
@@ -943,6 +1019,7 @@ export const Workplan: React.FC<{
         due_date: t.due_date,
         status: t.status,
         ownerName: nameOf(t.owner_id),
+        subtasks: t.subtasks,
       })),
     });
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
@@ -979,7 +1056,17 @@ export const Workplan: React.FC<{
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
-                <span>List</span>
+                <span>Weekly-wise</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('task')}
+                className={`flex items-center space-x-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  viewMode === 'task' ? 'bg-white text-[#9E1B32] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Task-wise</span>
               </button>
               <button
                 type="button"
@@ -1023,7 +1110,7 @@ export const Workplan: React.FC<{
           canEdit={canEditHeader || isAdmin}
           onSave={onSaveHeader}
         >
-          {/* View Switcher: List vs Calendar */}
+          {/* View Switcher: Weekly-wise vs Task-wise vs Calendar */}
           <div className="flex flex-wrap items-center gap-3">
             <div className="bg-black/20 p-1 rounded-xl inline-flex items-center space-x-1">
               <button
@@ -1034,7 +1121,17 @@ export const Workplan: React.FC<{
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
-                <span>List View</span>
+                <span>Weekly-wise</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('task')}
+                className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  viewMode === 'task' ? 'bg-white text-[#9E1B32] shadow-sm' : 'text-white/80 hover:text-white'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Task-wise</span>
               </button>
               <button
                 type="button"
@@ -1357,6 +1454,87 @@ export const Workplan: React.FC<{
           )}
         </div>
 
+        {/* Optional Sub-tasks Builder in Assign/Add Form */}
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowFormSubtasks(prev => !prev)}
+            className={`text-xs font-bold px-3 py-1.5 rounded-lg border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              showFormSubtasks || draftFormSubtasks.length > 0
+                ? 'bg-red-50 text-[#9E1B32] border-red-200'
+                : 'bg-slate-50 text-slate-700 border-gray-200 hover:bg-slate-100'
+            }`}
+          >
+            <ListChecks className="w-3.5 h-3.5" />
+            <span>
+              Add Sub-tasks &amp; Due Dates{draftFormSubtasks.length > 0 ? ` (${draftFormSubtasks.length})` : ''}
+            </span>
+          </button>
+
+          {showFormSubtasks && (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+              {draftFormSubtasks.length > 0 && (
+                <div className="space-y-1">
+                  {draftFormSubtasks.map(sub => (
+                    <div
+                      key={sub.id}
+                      className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="font-semibold text-slate-800 truncate">{sub.title}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {sub.due_date && (
+                          <span className="text-[11px] font-bold text-slate-600 inline-flex items-center gap-1">
+                            <CalendarIcon className="w-3 h-3" /> {sub.due_date}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftFormSubtasks(prev => prev.filter(item => item.id !== sub.id))
+                          }
+                          className="text-slate-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={draftSubTitle}
+                  onChange={e => setDraftSubTitle(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddDraftFormSubtask();
+                    }
+                  }}
+                  placeholder="Sub-task title..."
+                  className="flex-1 min-w-[180px] text-xs p-2 bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-[#9E1B32]"
+                />
+                <input
+                  type="date"
+                  value={draftSubDueDate}
+                  onChange={e => setDraftSubDueDate(e.target.value)}
+                  className="text-xs p-2 bg-white border border-gray-300 rounded-lg text-slate-700"
+                />
+                <button
+                  type="button"
+                  disabled={!draftSubTitle.trim()}
+                  onClick={handleAddDraftFormSubtask}
+                  className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Sub-task
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="flex justify-end pt-2">
           <button 
             type="submit" 
@@ -1369,7 +1547,7 @@ export const Workplan: React.FC<{
         </div>
       </form>
 
-      {/* VIEW MODE 1: ROLLING WEEKLY LIST VIEW */}
+      {/* VIEW MODE 1: ROLLING WEEKLY-WISE LIST VIEW */}
       {viewMode === 'list' && (
         <div className="space-y-3">
           {weeklyBuckets.map(bucket => {
@@ -1408,19 +1586,83 @@ export const Workplan: React.FC<{
                     {bucket.weekTasks.map(t => {
                       const overdue = daysUntil(t.due_date) !== null && (daysUntil(t.due_date) as number) < 0 && t.status !== 'completed';
                       const taskComments = comments[t.id] || [];
+                      const taskWeek = resolveTaskWeekStartYmd(t);
+                      const parentInWeek = taskWeek === bucket.weekStartYmd;
+                      const duePickerKey = `${bucket.weekStartYmd}-${t.id}`;
                       return (
-                        <div key={t.id} className={`bg-white rounded-xl border shadow-2xs p-3.5 transition-all hover:shadow-sm ${overdue ? 'border-red-300 bg-red-50/10' : 'border-gray-200'}`}>
+                        <div key={`${bucket.weekStartYmd}-${t.id}`} className={`bg-white rounded-xl border shadow-2xs p-3.5 transition-all hover:shadow-sm ${overdue ? 'border-red-300 bg-red-50/10' : 'border-gray-200'}`}>
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center space-x-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS[t.status].dot}`}></span>
                                 <p className="font-extrabold text-slate-800 text-sm">{t.title}</p>
+                                {!parentInWeek && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    Sub-task due this week (Parent: {getWeekBadgeLabel(taskWeek, currentWeekStart)})
+                                  </span>
+                                )}
                               </div>
                               {t.description && <p className="text-xs text-gray-600 mt-1 pl-4 leading-relaxed">{t.description}</p>}
-                              <p className="text-[11px] text-gray-400 mt-2 pl-4 font-semibold">
-                                {isAdmin && <>👤 Assigned to: <strong className="text-gray-700">{nameOf(t.owner_id)}</strong> · </>}
-                                {t.due_date ? <>📅 Due: {t.due_date}{overdue && <span className="text-red-600 font-bold inline-flex items-center gap-0.5 ml-1.5"><AlertTriangle className="w-3 h-3" /> Overdue</span>}</> : 'No due date set'}
-                              </p>
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-500 mt-2 pl-4 font-semibold">
+                                {isAdmin && <span>👤 Assigned to: <strong className="text-gray-700">{nameOf(t.owner_id)}</strong> · </span>}
+                                {editingDueTaskId === duePickerKey ? (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <input
+                                      type="date"
+                                      value={t.due_date || ''}
+                                      onChange={e => {
+                                        const val = e.target.value || null;
+                                        update(t.id, {
+                                          due_date: val,
+                                          ...(val ? { week_start: getWeekStartYmd(val) } : {}),
+                                        });
+                                        setEditingDueTaskId(null);
+                                      }}
+                                      autoFocus
+                                      className="px-2 py-0.5 bg-white border border-[#9E1B32] rounded text-[11px] text-slate-800"
+                                    />
+                                    {t.due_date && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          update(t.id, { due_date: null });
+                                          setEditingDueTaskId(null);
+                                        }}
+                                        className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                                      >
+                                        Clear
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingDueTaskId(null)}
+                                      className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingDueTaskId(duePickerKey)}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer hover:opacity-85 ${
+                                      overdue
+                                        ? 'bg-red-50 text-red-700 border-red-200 font-bold'
+                                        : 'bg-slate-50 text-slate-700 border-gray-200'
+                                    }`}
+                                    title="Click to change due date"
+                                  >
+                                    <CalendarIcon className="w-3 h-3" />
+                                    <span>{t.due_date ? `Due: ${t.due_date}` : '+ Set due date'}</span>
+                                    {overdue && (
+                                      <span className="inline-flex items-center gap-0.5 ml-1">
+                                        <AlertTriangle className="w-3 h-3" /> Overdue
+                                      </span>
+                                    )}
+                                    <Edit2 className="w-2.5 h-2.5 opacity-60 ml-0.5" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
                             <div className="flex items-center space-x-2 shrink-0">
                               <select value={t.status} onChange={e => update(t.id, { status: e.target.value as Status })}
@@ -1436,7 +1678,7 @@ export const Workplan: React.FC<{
                                 title="Open Task Discussion, Upload Images, PDFs, or Documents"
                               >
                                 <MessageSquare className="w-3.5 h-3.5 text-[#9E1B32]" />
-                                <span>Chat & Files</span>
+                                <span>Chat &amp; Files</span>
                                 {taskComments.length > 0 && (
                                   <span className="bg-red-100 text-[#9E1B32] px-1.5 py-0.2 rounded-full text-[10px] font-extrabold">
                                     {taskComments.length}
@@ -1449,6 +1691,15 @@ export const Workplan: React.FC<{
                               </button>
                             </div>
                           </div>
+
+                          <TaskSubtasksPanel
+                            subtasks={t.subtasks || []}
+                            canEdit={true}
+                            primaryColor={accentColor}
+                            filterWeekStart={bucket.weekStartYmd}
+                            parentInFilteredWeek={parentInWeek}
+                            onChangeSubtasks={nextSubtasks => update(t.id, { subtasks: nextSubtasks })}
+                          />
 
                           {/* Inline comment box preview if toggled */}
                           {open === t.id && (
@@ -1468,6 +1719,134 @@ export const Workplan: React.FC<{
               </WeeklyPlanSection>
             );
           })}
+        </div>
+      )}
+
+      {/* VIEW MODE 2: TASK-WISE LIST VIEW */}
+      {viewMode === 'task' && (
+        <div className="space-y-2.5">
+          {visible.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-dashed border-gray-200 p-8 text-center text-gray-400">
+              <Layers className="w-8 h-8 mx-auto text-gray-300 mb-1.5" />
+              <p className="text-xs font-semibold text-gray-600">
+                No work plan tasks yet — add a milestone title and sub-tasks above.
+              </p>
+            </div>
+          ) : (
+            visible.map(t => {
+              const overdue = daysUntil(t.due_date) !== null && (daysUntil(t.due_date) as number) < 0 && t.status !== 'completed';
+              const taskComments = comments[t.id] || [];
+              const taskWeek = resolveTaskWeekStartYmd(t);
+              const duePickerKey = `taskwise-${t.id}`;
+              return (
+                <div key={duePickerKey} className={`bg-white rounded-2xl border shadow-2xs p-4 transition-all hover:shadow-sm ${overdue ? 'border-red-300 bg-red-50/10' : 'border-gray-200'}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${STATUS[t.status].dot}`}></span>
+                        <p className="font-extrabold text-slate-900 text-sm">{t.title}</p>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                          {getWeekBadgeLabel(taskWeek, currentWeekStart)} · {formatWeekRangeLabel(taskWeek)}
+                        </span>
+                      </div>
+                      {t.description && <p className="text-xs text-gray-600 mt-1 pl-4 leading-relaxed">{t.description}</p>}
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-500 mt-2 pl-4 font-semibold">
+                        {isAdmin && <span>👤 Assigned to: <strong className="text-gray-700">{nameOf(t.owner_id)}</strong> · </span>}
+                        {editingDueTaskId === duePickerKey ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <input
+                              type="date"
+                              value={t.due_date || ''}
+                              onChange={e => {
+                                const val = e.target.value || null;
+                                update(t.id, {
+                                  due_date: val,
+                                  ...(val ? { week_start: getWeekStartYmd(val) } : {}),
+                                });
+                                setEditingDueTaskId(null);
+                              }}
+                              autoFocus
+                              className="px-2 py-0.5 bg-white border border-[#9E1B32] rounded text-[11px] text-slate-800"
+                            />
+                            {t.due_date && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  update(t.id, { due_date: null });
+                                  setEditingDueTaskId(null);
+                                }}
+                                className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setEditingDueTaskId(null)}
+                              className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setEditingDueTaskId(duePickerKey)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer hover:opacity-85 ${
+                              overdue
+                                ? 'bg-red-50 text-red-700 border-red-200 font-bold'
+                                : 'bg-slate-50 text-slate-700 border-gray-200'
+                            }`}
+                            title="Click to change due date"
+                          >
+                            <CalendarIcon className="w-3 h-3" />
+                            <span>{t.due_date ? `Due: ${t.due_date}` : '+ Set due date'}</span>
+                            {overdue && (
+                              <span className="inline-flex items-center gap-0.5 ml-1">
+                                <AlertTriangle className="w-3 h-3" /> Overdue
+                              </span>
+                            )}
+                            <Edit2 className="w-2.5 h-2.5 opacity-60 ml-0.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center space-x-2 shrink-0">
+                      <select value={t.status} onChange={e => update(t.id, { status: e.target.value as Status })}
+                        className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border cursor-pointer ${STATUS[t.status].cls}`}>
+                        {(Object.keys(STATUS) as Status[]).map(s => <option key={s} value={s}>{STATUS[s].label}</option>)}
+                      </select>
+
+                      <button 
+                        type="button"
+                        onClick={() => openDrawerForTask(t)} 
+                        className="px-2.5 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer text-gray-700 flex items-center space-x-1.5 text-xs font-bold transition-colors"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-[#9E1B32]" />
+                        <span>Chat &amp; Files</span>
+                        {taskComments.length > 0 && (
+                          <span className="bg-red-100 text-[#9E1B32] px-1.5 py-0.2 rounded-full text-[10px] font-extrabold">
+                            {taskComments.length}
+                          </span>
+                        )}
+                      </button>
+
+                      <button type="button" onClick={() => remove(t)} className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 cursor-pointer" title="Delete Task">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <TaskSubtasksPanel
+                    subtasks={t.subtasks || []}
+                    canEdit={true}
+                    primaryColor={accentColor}
+                    onChangeSubtasks={nextSubtasks => update(t.id, { subtasks: nextSubtasks })}
+                  />
+                </div>
+              );
+            })
+          )}
         </div>
       )}
 
@@ -1512,6 +1891,12 @@ export const Workplan: React.FC<{
                 return <div key={`empty-${idx}`} className="h-32 bg-slate-50/50 rounded-xl border border-transparent"></div>;
               }
               const dayTasks = visible.filter(t => t.due_date === item.dateStr);
+              const daySubtasks = visible.flatMap(t =>
+                (t.subtasks || [])
+                  .filter(sub => sub.due_date === item.dateStr)
+                  .map(sub => ({ task: t, sub }))
+              );
+              const totalDayCount = dayTasks.length + daySubtasks.length;
               const isToday = item.dateStr === new Date().toISOString().slice(0, 10);
               return (
                 <div key={item.dateStr} className={`h-32 p-1.5 rounded-xl border flex flex-col justify-start overflow-hidden text-left transition-all ${
@@ -1521,7 +1906,7 @@ export const Workplan: React.FC<{
                     <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${isToday ? 'bg-[#9E1B32] text-white' : 'text-gray-700'}`}>
                       {item.day}
                     </span>
-                    {dayTasks.length > 0 && <span className="text-[9px] font-mono text-gray-400">{dayTasks.length} task(s)</span>}
+                    {totalDayCount > 0 && <span className="text-[9px] font-mono text-gray-400">{totalDayCount} item(s)</span>}
                   </div>
                   <div className="space-y-1 overflow-y-auto max-h-24 pr-0.5">
                     {dayTasks.map(t => {
@@ -1547,6 +1932,18 @@ export const Workplan: React.FC<{
                         </div>
                       );
                     })}
+                    {daySubtasks.map(({ task: t, sub }) => (
+                      <div
+                        key={`${t.id}-${sub.id}`}
+                        onClick={() => openDrawerForTask(t)}
+                        className={`text-[9px] font-semibold p-1 rounded border border-dashed leading-tight truncate cursor-pointer hover:shadow-xs transition-all ${STATUS[sub.status || 'not_started'].cls}`}
+                        title={`Sub-task of "${t.title}": ${sub.title} (${STATUS[sub.status || 'not_started'].label})`}
+                      >
+                        <span className="truncate block">
+                          ↳ {sub.title}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               );
@@ -1571,7 +1968,30 @@ export const Workplan: React.FC<{
                 )}
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-500 mt-2 pl-4">
                   <span>👤 Assigned to: <strong className="text-slate-800">{nameOf(activeTaskModal.owner_id)}</strong></span>
-                  <span>📅 Due: <strong>{activeTaskModal.due_date || 'None'}</strong></span>
+                  <label className="inline-flex items-center gap-1.5">
+                    <span>📅 Due:</span>
+                    <input
+                      type="date"
+                      value={activeTaskModal.due_date || ''}
+                      onChange={e => {
+                        const val = e.target.value || null;
+                        update(activeTaskModal.id, {
+                          due_date: val,
+                          ...(val ? { week_start: getWeekStartYmd(val) } : {}),
+                        });
+                      }}
+                      className="px-2 py-0.5 bg-white border border-gray-300 rounded text-[11px] font-bold text-slate-800"
+                    />
+                    {activeTaskModal.due_date && (
+                      <button
+                        type="button"
+                        onClick={() => update(activeTaskModal.id, { due_date: null })}
+                        className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </label>
                 </div>
               </div>
               <div className="flex items-center space-x-2 shrink-0">
@@ -1592,8 +2012,14 @@ export const Workplan: React.FC<{
               </div>
             </div>
 
-            {/* Modal Body / Comment and File Box */}
-            <div className="p-5 overflow-y-auto flex-1">
+            {/* Modal Body / Sub-tasks + Comment and File Box */}
+            <div className="p-5 overflow-y-auto flex-1 space-y-4">
+              <TaskSubtasksPanel
+                subtasks={activeTaskModal.subtasks || []}
+                canEdit={true}
+                primaryColor={accentColor}
+                onChangeSubtasks={nextSubtasks => update(activeTaskModal.id, { subtasks: nextSubtasks })}
+              />
               <CommentBox 
                 list={comments[activeTaskModal.id] || []} 
                 onAdd={body => addComment(activeTaskModal.id, body)}

@@ -68,6 +68,13 @@ export interface ProjectContentBlock {
   imageUrl?: string;
   figureSize?: 'full' | 'compact';
   references?: ProjectReferenceLink[];
+  subtasks?: {
+    id: string;
+    title: string;
+    due_date?: string | null;
+    status?: string;
+    completed?: boolean;
+  }[];
 }
 
 export type ProjectCustomSubTabKind =

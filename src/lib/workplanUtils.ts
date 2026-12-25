@@ -9,6 +9,13 @@ import { Profile, supabase } from './supabase';
 
 export type WorkplanStatus = 'not_started' | 'in_progress' | 'completed' | 'discuss_with_liu';
 
+export interface WorkplanSubTask {
+  id: string;
+  title: string;
+  due_date?: string | null;
+  status: WorkplanStatus;
+}
+
 export interface WorkplanTask {
   id: string;
   owner_id: string;
@@ -18,6 +25,7 @@ export interface WorkplanTask {
   status: WorkplanStatus;
   week_start?: string | null;
   created_at?: string | null;
+  subtasks?: WorkplanSubTask[];
 }
 
 export interface WorkplanComment {
@@ -160,6 +168,28 @@ export function formatWeekRangeLabel(weekStartYmd: string): string {
 }
 
 /**
+ * Returns every Monday YYYY-MM-DD week bucket a task belongs to (its own resolved week plus any subtask due-date weeks).
+ */
+export function getTaskWeekStartsYmd(item: {
+  id?: string;
+  week_start?: string | null;
+  due_date?: string | null;
+  date?: string | null;
+  created_at?: string | null;
+  subtasks?: Array<{ due_date?: string | null }>;
+}): string[] {
+  const weeks = new Set<string>([resolveTaskWeekStartYmd(item)]);
+  if (Array.isArray(item.subtasks)) {
+    item.subtasks.forEach(sub => {
+      if (sub?.due_date && parseYmdLocal(sub.due_date)) {
+        weeks.add(getWeekStartYmd(sub.due_date));
+      }
+    });
+  }
+  return Array.from(weeks);
+}
+
+/**
  * Sorts week keys in rolling order: Current Week at the top, Upcoming Weeks right below it
  * (nearest upcoming first), and Past Weeks rolled down below in reverse chronological order.
  */
@@ -187,6 +217,7 @@ export function buildWeeklyPlanMarkdown(params: {
     due_date?: string | null;
     status: WorkplanStatus;
     ownerName?: string;
+    subtasks?: WorkplanSubTask[];
   }>;
 }): string {
   const rangeLabel = formatWeekRangeLabel(params.weekStartYmd);
@@ -212,6 +243,14 @@ export function buildWeeklyPlanMarkdown(params: {
       if (t.description && t.description.trim()) {
         lines.push(`  - ${t.description.trim().replace(/\r?\n/g, ' ')}`);
       }
+      if (Array.isArray(t.subtasks) && t.subtasks.length > 0) {
+        t.subtasks.forEach(sub => {
+          const subCheck = sub.status === 'completed' ? 'x' : ' ';
+          const subSt = WORKPLAN_STATUS_META[sub.status]?.label || sub.status;
+          const subDue = sub.due_date ? ` | Due: ${sub.due_date}` : '';
+          lines.push(`  - [${subCheck}] ${sub.title} (${subSt}${subDue})`);
+        });
+      }
     });
   }
   return lines.join('\n');
@@ -230,6 +269,7 @@ export async function syncWeeklyPlanSnapshotToBox(params: {
     due_date?: string | null;
     status: WorkplanStatus;
     ownerName?: string;
+    subtasks?: WorkplanSubTask[];
   }>;
 }): Promise<{ ok: boolean; fileName: string; shareUrl?: string; error?: string }> {
   const { scope, person, weekStartYmd, tasks } = params;
@@ -439,6 +479,21 @@ export function todoBlockToWorkplanTask(personId: string, blk: ProjectContentBlo
         ? blk.status
         : 'not_started';
   const idMs = extractEpochMsFromId(blk.id);
+  const subtasks: WorkplanSubTask[] | undefined = Array.isArray(blk.subtasks)
+    ? blk.subtasks.map(s => ({
+        id: s.id,
+        title: s.title,
+        due_date: s.due_date || null,
+        status: s.completed
+          ? 'completed'
+          : s.status === 'in_progress' ||
+              s.status === 'discuss_with_liu' ||
+              s.status === 'not_started' ||
+              s.status === 'completed'
+            ? s.status
+            : 'not_started',
+      }))
+    : undefined;
   return {
     id: blk.id,
     owner_id: personId,
@@ -448,6 +503,7 @@ export function todoBlockToWorkplanTask(personId: string, blk: ProjectContentBlo
     status: st,
     week_start: resolveTaskWeekStartYmd(blk),
     created_at: idMs ? new Date(idMs).toISOString() : null,
+    ...(subtasks ? { subtasks } : {}),
   };
 }
 
@@ -520,6 +576,16 @@ export function mirrorTaskToStudentWorkspaces(
                 date: patch?.due_date !== undefined ? patch.due_date || undefined : b.date,
                 status: nextStatus,
                 completed: nextStatus === 'completed',
+                subtasks:
+                  patch?.subtasks !== undefined
+                    ? patch.subtasks.map(s => ({
+                        id: s.id,
+                        title: s.title,
+                        due_date: s.due_date || null,
+                        status: s.status,
+                        completed: s.status === 'completed',
+                      }))
+                    : b.subtasks,
               };
             });
       return { ...tab, blocks: nextBlocks };

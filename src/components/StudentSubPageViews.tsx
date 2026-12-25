@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -10,12 +11,15 @@ import {
   Edit2,
   ExternalLink,
   HelpCircle,
+  Layers,
   List,
+  ListChecks,
   MapPin,
   MessageSquare,
   Plus,
   Send,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { Person, ProjectContentBlock, User } from '../types';
 import { isSafeDataDocumentUrl, openOrDownloadResource, resolveReferenceUrl, sanitizeExternalUrl } from '../lib/boxUtils';
@@ -25,6 +29,8 @@ import {
   daysUntilDue,
   fetchWorkplanMatrixSnapshot,
   formatWeekRangeLabel,
+  getTaskWeekStartsYmd,
+  getWeekBadgeLabel,
   getWeekClassification,
   getWeekStartYmd,
   matchesPersonWorkplanOwner,
@@ -37,9 +43,11 @@ import {
   WORKPLAN_STATUS_META,
   WorkplanComment,
   WorkplanStatus,
+  WorkplanSubTask,
   WorkplanTask,
 } from '../lib/workplanUtils';
 import { LinkedReferenceText } from './LinkedReferenceText';
+import { TaskSubtasksPanel } from './TaskSubtasksPanel';
 import { WeeklyPlanSection } from './WeeklyPlanSection';
 
 interface StudentTodoViewProps {
@@ -76,12 +84,30 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
   const [targetWeekStart, setTargetWeekStart] = useState<string>(currentWeekStart);
   const [priority, setPriority] = useState<'low' | 'medium' | 'high'>('medium');
   const [filter, setFilter] = useState<'all' | WorkplanStatus>('all');
+  const [displayMode, setDisplayMode] = useState<'weekly' | 'task'>('weekly');
   const [allTasks, setAllTasks] = useState<WorkplanTask[]>([]);
   const [comments, setComments] = useState<Record<string, WorkplanComment[]>>({});
   const [openChatTaskId, setOpenChatTaskId] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
   const [expandedWeeks, setExpandedWeeks] = useState<Record<string, boolean>>({});
   const [boxSyncByWeek, setBoxSyncByWeek] = useState<Record<string, 'idle' | 'syncing' | 'synced' | 'error'>>({});
+  const [showComposerSubtasks, setShowComposerSubtasks] = useState(false);
+  const [draftSubtasks, setDraftSubtasks] = useState<WorkplanSubTask[]>([]);
+  const [draftSubTitle, setDraftSubTitle] = useState('');
+  const [draftSubDueDate, setDraftSubDueDate] = useState('');
+  const [editingTaskDueId, setEditingTaskDueId] = useState<string | null>(null);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskDraft, setEditTaskDraft] = useState<{
+    title: string;
+    description: string;
+    due_date: string;
+    week_start: string;
+  }>({
+    title: '',
+    description: '',
+    due_date: '',
+    week_start: currentWeekStart,
+  });
 
   const syncWorkplan = useCallback(async () => {
     const snap = await fetchWorkplanMatrixSnapshot();
@@ -115,12 +141,21 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
   );
 
   const statusCounts = useMemo(() => {
+    const isTaskOverdue = (t: WorkplanTask) => {
+      if (t.status !== 'completed' && daysUntilDue(t.due_date) !== null && (daysUntilDue(t.due_date) as number) < 0) {
+        return true;
+      }
+      return Boolean(
+        Array.isArray(t.subtasks) &&
+          t.subtasks.some(
+            s => s.status !== 'completed' && daysUntilDue(s.due_date) !== null && (daysUntilDue(s.due_date) as number) < 0
+          )
+      );
+    };
     const allItems = [
       ...myWorkplanTasks.map(t => ({
         status: t.status,
-        overdue: Boolean(
-          t.status !== 'completed' && daysUntilDue(t.due_date) !== null && (daysUntilDue(t.due_date) as number) < 0
-        ),
+        overdue: isTaskOverdue(t),
       })),
       ...unsyncedBlocks.map(b => {
         const st: WorkplanStatus =
@@ -161,9 +196,35 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
     return [...base].sort((a, b) => Number(Boolean(a.completed)) - Number(Boolean(b.completed)));
   }, [unsyncedBlocks, filter]);
 
+  const handleAddDraftSubtask = () => {
+    if (!draftSubTitle.trim()) return;
+    setDraftSubtasks(prev => [
+      ...prev,
+      {
+        id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: draftSubTitle.trim(),
+        due_date: draftSubDueDate || null,
+        status: 'not_started',
+      },
+    ]);
+    setDraftSubTitle('');
+    setDraftSubDueDate('');
+  };
+
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    const pendingSubtasks: WorkplanSubTask[] = draftSubTitle.trim()
+      ? [
+          ...draftSubtasks,
+          {
+            id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title: draftSubTitle.trim(),
+            due_date: draftSubDueDate || null,
+            status: 'not_started',
+          },
+        ]
+      : draftSubtasks;
     const resolvedWeek = dueDate ? getWeekStartYmd(dueDate) : targetWeekStart || currentWeekStart;
     if (person) {
       const newTask: WorkplanTask = {
@@ -175,6 +236,7 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
         week_start: resolvedWeek,
         created_at: new Date().toISOString(),
         status: 'not_started',
+        ...(pendingSubtasks.length > 0 ? { subtasks: pendingSubtasks } : {}),
       };
       const res = await saveWorkplanTaskAction({
         action: 'add',
@@ -198,19 +260,69 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
     setDescription('');
     setDueDate('');
     setPriority('medium');
+    setDraftSubtasks([]);
+    setDraftSubTitle('');
+    setDraftSubDueDate('');
+    setShowComposerSubtasks(false);
   };
 
-  const handleUpdateWorkplanStatus = async (task: WorkplanTask, status: WorkplanStatus) => {
+  const handleUpdateWorkplanTaskPatch = async (
+    taskId: string,
+    patch: Partial<WorkplanTask>
+  ) => {
     const res = await saveWorkplanTaskAction({
       action: 'update',
-      taskId: task.id,
-      patch: { status },
+      taskId,
+      patch,
       currentTasks: allTasks,
       currentComments: comments,
       updatedBy: currentUser,
     });
     setAllTasks(res.tasks);
     setComments(res.comments);
+    if (patch.week_start) {
+      setExpandedWeeks(prev => ({ ...prev, [patch.week_start!]: true }));
+    }
+  };
+
+  const handleUpdateWorkplanStatus = async (task: WorkplanTask, status: WorkplanStatus) => {
+    await handleUpdateWorkplanTaskPatch(task.id, { status });
+  };
+
+  const handleUpdateTaskDueDate = async (task: WorkplanTask, nextDueDate: string | null) => {
+    const patch: Partial<WorkplanTask> = {
+      due_date: nextDueDate || null,
+      ...(nextDueDate ? { week_start: getWeekStartYmd(nextDueDate) } : {}),
+    };
+    await handleUpdateWorkplanTaskPatch(task.id, patch);
+    setEditingTaskDueId(null);
+  };
+
+  const startEditTask = (task: WorkplanTask) => {
+    setEditingTaskId(task.id);
+    setEditTaskDraft({
+      title: task.title,
+      description: task.description || '',
+      due_date: task.due_date || '',
+      week_start: resolveTaskWeekStartYmd(task),
+    });
+  };
+
+  const handleSaveTaskEdits = async (task: WorkplanTask) => {
+    if (!editTaskDraft.title.trim()) return;
+    const nextDue = editTaskDraft.due_date || null;
+    const prevDue = task.due_date || null;
+    const nextWeek =
+      nextDue && nextDue !== prevDue
+        ? getWeekStartYmd(nextDue)
+        : editTaskDraft.week_start || resolveTaskWeekStartYmd(task);
+    await handleUpdateWorkplanTaskPatch(task.id, {
+      title: editTaskDraft.title.trim(),
+      description: editTaskDraft.description.trim(),
+      due_date: nextDue,
+      week_start: nextWeek,
+    });
+    setEditingTaskId(null);
   };
 
   const handleDeleteWorkplanTask = async (task: WorkplanTask) => {
@@ -280,6 +392,7 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
           description: t.description,
           due_date: t.due_date,
           status: t.status,
+          subtasks: t.subtasks,
         })),
         ...localBlks.map(b => ({
           title: b.title,
@@ -300,7 +413,14 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
       setBoxSyncByWeek(prev => ({ ...prev, [weekStartYmd]: res.ok ? 'synced' : 'error' }));
       if (res.ok) {
         try {
-          const hash = JSON.stringify(combined.map(c => `${c.title}|${c.status}|${c.due_date || ''}`));
+          const hash = JSON.stringify(
+            combined.map(c => ({
+              title: c.title,
+              status: c.status,
+              due_date: c.due_date || '',
+              subtasks: 'subtasks' in c ? c.subtasks || [] : [],
+            }))
+          );
           localStorage.setItem(`ersl_box_weekly_hash_member_${person.id}_${weekStartYmd}`, hash);
         } catch {}
       }
@@ -311,12 +431,19 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
   // Automatic weekly Box snapshot sync for the active current week when tasks change
   useEffect(() => {
     if (!person || !currentUser || !canEdit) return;
-    const currentWeekTasks = myWorkplanTasks.filter(t => resolveTaskWeekStartYmd(t) === currentWeekStart);
+    const currentWeekTasks = myWorkplanTasks.filter(t => getTaskWeekStartsYmd(t).includes(currentWeekStart));
     const currentWeekBlks = unsyncedBlocks.filter(b => resolveTaskWeekStartYmd(b) === currentWeekStart);
     if (currentWeekTasks.length === 0 && currentWeekBlks.length === 0) return;
 
     const sig = JSON.stringify([
-      ...currentWeekTasks.map(t => `${t.id}|${t.title}|${t.status}|${t.due_date || ''}|${t.description || ''}`),
+      ...currentWeekTasks.map(t => ({
+        id: t.id,
+        title: t.title,
+        status: t.status,
+        due_date: t.due_date || '',
+        description: t.description || '',
+        subtasks: t.subtasks || [],
+      })),
       ...currentWeekBlks.map(b => `${b.id}|${b.title}|${b.completed}|${b.date || ''}`),
     ]);
     let prevSig = '';
@@ -345,6 +472,7 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
           description: t.description,
           due_date: t.due_date,
           status: t.status,
+          subtasks: t.subtasks,
         })),
         ...localBlks.map(b => ({
           title: b.title,
@@ -368,14 +496,14 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
   const weeklyBuckets = useMemo(() => {
     const keys = new Set<string>();
     if (filter === 'all') keys.add(currentWeekStart);
-    filteredTasks.forEach(t => keys.add(resolveTaskWeekStartYmd(t)));
+    filteredTasks.forEach(t => getTaskWeekStartsYmd(t).forEach(w => keys.add(w)));
     filteredLocalBlocks.forEach(b => keys.add(resolveTaskWeekStartYmd(b)));
 
     const sortedKeys = sortWeekStartsRolling(keys, currentWeekStart);
     return sortedKeys.map(weekStartYmd => {
-      const weekTasks = filteredTasks.filter(t => resolveTaskWeekStartYmd(t) === weekStartYmd);
+      const weekTasks = filteredTasks.filter(t => getTaskWeekStartsYmd(t).includes(weekStartYmd));
       const weekLocalBlocks = filteredLocalBlocks.filter(b => resolveTaskWeekStartYmd(b) === weekStartYmd);
-      const allWeekTasks = myWorkplanTasks.filter(t => resolveTaskWeekStartYmd(t) === weekStartYmd);
+      const allWeekTasks = myWorkplanTasks.filter(t => getTaskWeekStartsYmd(t).includes(weekStartYmd));
       const allWeekBlocks = unsyncedBlocks.filter(b => resolveTaskWeekStartYmd(b) === weekStartYmd);
 
       const totalCount = allWeekTasks.length + allWeekBlocks.length;
@@ -386,9 +514,22 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
         allWeekTasks.filter(t => t.status !== 'completed').length +
         allWeekBlocks.filter(b => !(b.completed || b.status === 'completed')).length;
       const overdueCount =
-        allWeekTasks.filter(
-          t => t.status !== 'completed' && daysUntilDue(t.due_date) !== null && (daysUntilDue(t.due_date) as number) < 0
-        ).length +
+        allWeekTasks.filter(t => {
+          const parentOverdue =
+            t.status !== 'completed' && daysUntilDue(t.due_date) !== null && (daysUntilDue(t.due_date) as number) < 0;
+          const subOverdue = Boolean(
+            Array.isArray(t.subtasks) &&
+              t.subtasks.some(
+                s =>
+                  s.status !== 'completed' &&
+                  s.due_date &&
+                  getWeekStartYmd(s.due_date) === weekStartYmd &&
+                  daysUntilDue(s.due_date) !== null &&
+                  (daysUntilDue(s.due_date) as number) < 0
+              )
+          );
+          return parentOverdue || subOverdue;
+        }).length +
         allWeekBlocks.filter(
           b =>
             !(b.completed || b.status === 'completed') &&
@@ -409,8 +550,8 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
     });
   }, [filteredTasks, filteredLocalBlocks, myWorkplanTasks, unsyncedBlocks, currentWeekStart, filter]);
 
-  const weekOptions = useMemo(
-    () => [
+  const weekOptions = useMemo(() => {
+    const opts = [
       { value: currentWeekStart, label: `This Week (${formatWeekRangeLabel(currentWeekStart)})` },
       {
         value: addWeeksToYmd(currentWeekStart, 1),
@@ -420,108 +561,302 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
         value: addWeeksToYmd(currentWeekStart, 2),
         label: `In 2 Weeks (${formatWeekRangeLabel(addWeeksToYmd(currentWeekStart, 2))})`,
       },
-    ],
-    [currentWeekStart]
-  );
+    ];
+    return opts;
+  }, [currentWeekStart]);
 
   const isWeekExpanded = (weekStartYmd: string) => {
     if (expandedWeeks[weekStartYmd] !== undefined) return expandedWeeks[weekStartYmd];
     return getWeekClassification(weekStartYmd, currentWeekStart) !== 'past';
   };
 
-  const renderTaskCard = (task: WorkplanTask) => {
+  const renderTaskCard = (task: WorkplanTask, options?: { filterWeekStart?: string | null }) => {
     const st = WORKPLAN_STATUS_META[task.status || 'not_started'];
     const dLeft = daysUntilDue(task.due_date);
     const isOverdue = task.status !== 'completed' && dLeft !== null && dLeft < 0;
     const taskComments = comments[task.id] || [];
     const isDone = task.status === 'completed';
+    const taskWeek = resolveTaskWeekStartYmd(task);
+    const isEditingDue = editingTaskDueId === task.id;
+    const isEditingFull = editingTaskId === task.id;
+    const subtasks = Array.isArray(task.subtasks) ? task.subtasks : [];
+    const filterWeekStart = options?.filterWeekStart ?? null;
+    const parentInFilteredWeek = !filterWeekStart || taskWeek === filterWeekStart;
 
     return (
-      <div key={task.id} className={`px-3 py-2 transition-colors ${isOverdue ? 'bg-red-50/25' : isDone ? 'bg-slate-50/60' : 'hover:bg-slate-50/50'}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-start gap-2 min-w-0 flex-1">
-            <button
-              type="button"
-              disabled={!canEdit}
-              onClick={() =>
-                handleUpdateWorkplanStatus(task, isDone ? 'in_progress' : 'completed')
-              }
-              className={`mt-0.5 shrink-0 ${canEdit ? 'cursor-pointer' : 'cursor-default'}`}
-              title={isDone ? 'Reopen task' : 'Mark completed'}
-            >
-              {isDone ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              ) : (
-                <Circle className="w-4 h-4 text-slate-400 hover:text-[#9E1B32]" />
-              )}
-            </button>
+      <div
+        key={`${filterWeekStart || 'task'}-${task.id}`}
+        className={`px-3 py-2.5 transition-colors ${
+          isOverdue ? 'bg-red-50/25' : isDone ? 'bg-slate-50/60' : 'hover:bg-slate-50/50'
+        }`}
+      >
+        {isEditingFull ? (
+          <div className="bg-slate-50 border border-[#9E1B32]/30 rounded-xl p-2.5 space-y-2 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <div className="sm:col-span-2">
+                <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">
+                  Task Title
+                </label>
+                <input
+                  type="text"
+                  value={editTaskDraft.title}
+                  onChange={e => setEditTaskDraft(prev => ({ ...prev, title: e.target.value }))}
+                  className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">
+                  Target Week
+                </label>
+                <select
+                  value={editTaskDraft.week_start}
+                  onChange={e => setEditTaskDraft(prev => ({ ...prev, week_start: e.target.value }))}
+                  className="w-full px-2 py-1.5 bg-white border border-gray-300 rounded-lg font-bold text-slate-800"
+                >
+                  {!weekOptions.some(o => o.value === editTaskDraft.week_start) && (
+                    <option value={editTaskDraft.week_start}>
+                      {getWeekBadgeLabel(editTaskDraft.week_start, currentWeekStart)} ({formatWeekRangeLabel(editTaskDraft.week_start)})
+                    </option>
+                  )}
+                  {weekOptions.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">
+                  Due Date
+                </label>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="date"
+                    value={editTaskDraft.due_date}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setEditTaskDraft(prev => ({
+                        ...prev,
+                        due_date: val,
+                        week_start: val ? getWeekStartYmd(val) : prev.week_start,
+                      }));
+                    }}
+                    className="flex-1 px-2 py-1.5 bg-white border border-gray-300 rounded-lg text-slate-800"
+                  />
+                  {editTaskDraft.due_date && (
+                    <button
+                      type="button"
+                      onClick={() => setEditTaskDraft(prev => ({ ...prev, due_date: '' }))}
+                      className="text-[10px] font-bold text-red-600 hover:underline px-1 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">
+                Deliverables / Notes
+              </label>
+              <input
+                type="text"
+                value={editTaskDraft.description}
+                onChange={e => setEditTaskDraft(prev => ({ ...prev, description: e.target.value }))}
+                placeholder="Optional deliverables or scope note..."
+                className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg"
+              />
+            </div>
+            <div className="flex justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setEditingTaskId(null)}
+                className="px-3 py-1 rounded-lg bg-white border border-gray-200 text-slate-600 font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!editTaskDraft.title.trim()}
+                onClick={() => handleSaveTaskEdits(task)}
+                className="px-3 py-1 rounded-lg text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                style={{ backgroundColor: primaryColor }}
+              >
+                <Check className="w-3.5 h-3.5" /> Save Changes
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() =>
+                  handleUpdateWorkplanStatus(task, isDone ? 'in_progress' : 'completed')
+                }
+                className={`mt-0.5 shrink-0 ${canEdit ? 'cursor-pointer' : 'cursor-default'}`}
+                title={isDone ? 'Reopen task' : 'Mark completed'}
+              >
+                {isDone ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <Circle className="w-4 h-4 text-slate-400 hover:text-[#9E1B32]" />
+                )}
+              </button>
 
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className={`w-2 h-2 rounded-full shrink-0 ${st.dot}`} />
-                <span className={`text-xs font-extrabold leading-snug ${isDone ? 'line-through text-slate-400' : 'text-slate-900'}`}>
-                  {task.title}
-                </span>
-                {task.due_date && (
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${st.dot}`} />
                   <span
-                    className={`text-[10px] font-bold px-1.5 py-0.2 rounded border inline-flex items-center gap-1 ${
-                      isOverdue
-                        ? 'bg-red-50 text-red-700 border-red-200'
-                        : 'bg-slate-50 text-slate-600 border-gray-200'
+                    className={`text-xs font-extrabold leading-snug ${
+                      isDone ? 'line-through text-slate-400' : 'text-slate-900'
                     }`}
                   >
-                    <CalendarIcon className="w-2.5 h-2.5" />
-                    {task.due_date}
-                    {isOverdue ? ` · Overdue ${Math.abs(dLeft!)}d` : ''}
+                    {task.title}
                   </span>
+
+                  {!filterWeekStart && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                      {getWeekBadgeLabel(taskWeek, currentWeekStart)} · {formatWeekRangeLabel(taskWeek)}
+                    </span>
+                  )}
+
+                  {!parentInFilteredWeek && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      Sub-task due this week (Parent: {getWeekBadgeLabel(taskWeek, currentWeekStart)})
+                    </span>
+                  )}
+
+                  {/* Inline Due Date (always editable after adding or overdue) */}
+                  {isEditingDue ? (
+                    <span className="inline-flex items-center gap-1">
+                      <input
+                        type="date"
+                        value={task.due_date || ''}
+                        onChange={e => handleUpdateTaskDueDate(task, e.target.value || null)}
+                        autoFocus
+                        className="px-1.5 py-0.2 bg-white border border-[#9E1B32] rounded text-[10px] text-slate-800"
+                      />
+                      {task.due_date && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateTaskDueDate(task, null)}
+                          className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setEditingTaskDueId(null)}
+                        className="p-0.5 text-slate-500 hover:text-slate-800 cursor-pointer"
+                        title="Close"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ) : task.due_date ? (
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => canEdit && setEditingTaskDueId(task.id)}
+                      className={`text-[10px] font-bold px-1.5 py-0.2 rounded border inline-flex items-center gap-1 ${
+                        canEdit ? 'cursor-pointer hover:opacity-85' : 'cursor-default'
+                      } ${
+                        isOverdue
+                          ? 'bg-red-50 text-red-700 border-red-200'
+                          : 'bg-slate-50 text-slate-600 border-gray-200'
+                      }`}
+                      title={canEdit ? 'Click to change due date' : undefined}
+                    >
+                      <CalendarIcon className="w-2.5 h-2.5" />
+                      <span>{task.due_date}</span>
+                      {isOverdue ? ` · Overdue ${Math.abs(dLeft!)}d` : ''}
+                    </button>
+                  ) : (
+                    canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingTaskDueId(task.id)}
+                        className="text-[10px] font-semibold text-slate-400 hover:text-[#9E1B32] inline-flex items-center gap-0.5 cursor-pointer"
+                        title="Set due date"
+                      >
+                        <CalendarIcon className="w-2.5 h-2.5" />
+                        <span>+ Due date</span>
+                      </button>
+                    )
+                  )}
+                </div>
+                {task.description && (
+                  <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                    <LinkedReferenceText text={task.description} />
+                  </p>
                 )}
               </div>
-              {task.description && (
-                <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                  <LinkedReferenceText text={task.description} />
-                </p>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <select
+                disabled={!canEdit}
+                value={task.status}
+                onChange={e =>
+                  handleUpdateWorkplanStatus(task, e.target.value as WorkplanStatus)
+                }
+                className={`text-[11px] font-bold px-2 py-1 rounded-md border ${st.cls} ${canEdit ? 'cursor-pointer' : 'cursor-default'}`}
+              >
+                {(Object.keys(WORKPLAN_STATUS_META) as WorkplanStatus[]).map(k => (
+                  <option key={k} value={k}>
+                    {WORKPLAN_STATUS_META[k].label}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setOpenChatTaskId(openChatTaskId === task.id ? null : task.id)}
+                className="px-2 py-1 rounded-md border border-gray-200 hover:bg-slate-100 text-[10px] font-bold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                title="Notes & comments"
+              >
+                <MessageSquare className="w-3 h-3 text-[#9E1B32]" />
+                {taskComments.length > 0 && <span>{taskComments.length}</span>}
+              </button>
+
+              {canEdit && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => startEditTask(task)}
+                    className="p-1 text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
+                    title="Edit task title, week, and due date"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteWorkplanTask(task)}
+                    className="p-1 text-red-500 hover:bg-red-50 rounded cursor-pointer"
+                    title="Delete work plan task"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
               )}
             </div>
           </div>
+        )}
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <select
-              disabled={!canEdit}
-              value={task.status}
-              onChange={e =>
-                handleUpdateWorkplanStatus(task, e.target.value as WorkplanStatus)
-              }
-              className={`text-[11px] font-bold px-2 py-1 rounded-md border ${st.cls} ${canEdit ? 'cursor-pointer' : 'cursor-default'}`}
-            >
-              {(Object.keys(WORKPLAN_STATUS_META) as WorkplanStatus[]).map(k => (
-                <option key={k} value={k}>
-                  {WORKPLAN_STATUS_META[k].label}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => setOpenChatTaskId(openChatTaskId === task.id ? null : task.id)}
-              className="px-2 py-1 rounded-md border border-gray-200 hover:bg-slate-100 text-[10px] font-bold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
-              title="Notes & comments"
-            >
-              <MessageSquare className="w-3 h-3 text-[#9E1B32]" />
-              {taskComments.length > 0 && <span>{taskComments.length}</span>}
-            </button>
-
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => handleDeleteWorkplanTask(task)}
-                className="p-1 text-red-500 hover:bg-red-50 rounded cursor-pointer"
-                title="Delete work plan task"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
+        {/* Task-wise Sub-tasks & Individual Sub-task Due Dates */}
+        <TaskSubtasksPanel
+          subtasks={subtasks}
+          canEdit={canEdit}
+          primaryColor={primaryColor}
+          filterWeekStart={filterWeekStart}
+          parentInFilteredWeek={parentInFilteredWeek}
+          onChangeSubtasks={nextSubtasks =>
+            handleUpdateWorkplanTaskPatch(task.id, { subtasks: nextSubtasks })
+          }
+        />
 
         {openChatTaskId === task.id && (
           <div className="mt-2 ml-6 p-2 bg-slate-50 border border-gray-200 rounded-lg space-y-1.5 text-[11px]">
@@ -592,7 +927,37 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Display Switcher: Weekly-wise vs Task-wise */}
+          <div className="inline-flex items-center bg-white border border-gray-200 p-0.5 rounded-lg mr-1">
+            <button
+              type="button"
+              onClick={() => setDisplayMode('weekly')}
+              className={`px-2 py-0.5 rounded-md font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                displayMode === 'weekly'
+                  ? 'text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+              style={displayMode === 'weekly' ? { backgroundColor: primaryColor } : undefined}
+            >
+              <CalendarIcon className="w-3 h-3" />
+              <span>Weekly-wise</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDisplayMode('task')}
+              className={`px-2 py-0.5 rounded-md font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                displayMode === 'task'
+                  ? 'text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+              style={displayMode === 'task' ? { backgroundColor: primaryColor } : undefined}
+            >
+              <Layers className="w-3 h-3" />
+              <span>Task-wise</span>
+            </button>
+          </div>
+
           {(
             [
               ['all', `All (${statusCounts.total})`],
@@ -628,68 +993,165 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
         </div>
       </div>
 
-      {/* Rolling Weekly Work-Plan-Connected Task Composer */}
+      {/* Rolling Weekly Work-Plan-Connected Task Composer with Optional Sub-tasks */}
       {canEdit && (
-        <form onSubmit={handleAdd} className="bg-slate-50 border border-gray-200 rounded-xl p-2 flex flex-wrap items-center gap-1.5 text-xs">
-          <select
-            value={targetWeekStart}
-            onChange={e => setTargetWeekStart(e.target.value)}
-            title="Select week plan"
-            className="px-2 py-1.5 bg-white border border-gray-300 rounded-lg font-bold text-slate-800 cursor-pointer"
-          >
-            {weekOptions.map(opt => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
-          <input
-            type="text"
-            value={title}
-            onChange={e => setTitle(e.target.value)}
-            placeholder="Add work plan task / weekly to-do..."
-            className="flex-1 min-w-[180px] px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-[#9E1B32]"
-          />
-          {person && (
+        <form onSubmit={handleAdd} className="bg-slate-50 border border-gray-200 rounded-xl p-2.5 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value={targetWeekStart}
+              onChange={e => setTargetWeekStart(e.target.value)}
+              title="Select week plan"
+              className="px-2 py-1.5 bg-white border border-gray-300 rounded-lg font-bold text-slate-800 cursor-pointer"
+            >
+              {weekOptions.map(opt => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
             <input
               type="text"
-              value={description}
-              onChange={e => setDescription(e.target.value)}
-              placeholder="Deliverables / note (optional)"
-              className="w-40 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-[#9E1B32]"
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+              placeholder="Task title (e.g. Manuscript draft, SWOT calibration)..."
+              className="flex-1 min-w-[180px] px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg font-semibold focus:outline-none focus:border-[#9E1B32]"
             />
-          )}
-          <input
-            type="date"
-            value={dueDate}
-            onChange={e => {
-              setDueDate(e.target.value);
-              if (e.target.value) setTargetWeekStart(getWeekStartYmd(e.target.value));
-            }}
-            title="Target due date (optional)"
-            className="px-2 py-1.5 bg-white border border-gray-300 rounded-lg text-slate-700"
-          />
-          {!person && (
-            <select
-              value={priority}
-              onChange={e => setPriority(e.target.value as 'low' | 'medium' | 'high')}
-              className="px-2 py-1.5 bg-white border border-gray-300 rounded-lg font-bold text-slate-700"
+            {person && (
+              <input
+                type="text"
+                value={description}
+                onChange={e => setDescription(e.target.value)}
+                placeholder="Deliverables / note (optional)"
+                className="w-40 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg focus:outline-none focus:border-[#9E1B32]"
+              />
+            )}
+            <input
+              type="date"
+              value={dueDate}
+              onChange={e => {
+                setDueDate(e.target.value);
+                if (e.target.value) setTargetWeekStart(getWeekStartYmd(e.target.value));
+              }}
+              title="Target task due date (optional)"
+              className="px-2 py-1.5 bg-white border border-gray-300 rounded-lg text-slate-700"
+            />
+            {!person && (
+              <select
+                value={priority}
+                onChange={e => setPriority(e.target.value as 'low' | 'medium' | 'high')}
+                className="px-2 py-1.5 bg-white border border-gray-300 rounded-lg font-bold text-slate-700"
+              >
+                <option value="medium">Normal</option>
+                <option value="high">High</option>
+                <option value="low">Low</option>
+              </select>
+            )}
+            {person && (
+              <button
+                type="button"
+                onClick={() => setShowComposerSubtasks(prev => !prev)}
+                className={`px-2.5 py-1.5 rounded-lg border font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  showComposerSubtasks || draftSubtasks.length > 0
+                    ? 'bg-red-50 text-[#9E1B32] border-red-200'
+                    : 'bg-white border-gray-300 text-slate-700 hover:bg-slate-100'
+                }`}
+                title="Add sub-tasks with individual due dates under this task title"
+              >
+                <ListChecks className="w-3.5 h-3.5" />
+                <span>Sub-tasks{draftSubtasks.length > 0 ? ` (${draftSubtasks.length})` : ''}</span>
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={!title.trim()}
+              className="px-3 py-1.5 rounded-lg text-white font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40"
+              style={{ backgroundColor: primaryColor }}
             >
-              <option value="medium">Normal</option>
-              <option value="high">High</option>
-              <option value="low">Low</option>
-            </select>
+              <Plus className="w-3.5 h-3.5" /> Add Task
+            </button>
+          </div>
+
+          {/* Optional Sub-task Builder inside Task Composer */}
+          {person && showComposerSubtasks && (
+            <div className="bg-white border border-slate-200 rounded-lg p-2.5 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                <span className="inline-flex items-center gap-1">
+                  <ListChecks className="w-3.5 h-3.5 text-[#9E1B32]" />
+                  <span>Sub-tasks for this task (each with optional due date)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowComposerSubtasks(false)}
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  Hide
+                </button>
+              </div>
+
+              {draftSubtasks.length > 0 && (
+                <div className="space-y-1">
+                  {draftSubtasks.map(sub => (
+                    <div
+                      key={sub.id}
+                      className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-[11px]"
+                    >
+                      <span className="font-semibold text-slate-800 truncate">{sub.title}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {sub.due_date && (
+                          <span className="text-[10px] font-bold text-slate-600 inline-flex items-center gap-1">
+                            <CalendarIcon className="w-2.5 h-2.5" /> {sub.due_date}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftSubtasks(prev => prev.filter(item => item.id !== sub.id))
+                          }
+                          className="text-slate-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="text"
+                  value={draftSubTitle}
+                  onChange={e => setDraftSubTitle(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddDraftSubtask();
+                    }
+                  }}
+                  placeholder="Sub-task title..."
+                  className="flex-1 min-w-[160px] px-2.5 py-1 bg-slate-50 border border-gray-300 rounded-md text-[11px] focus:outline-none focus:border-[#9E1B32]"
+                />
+                <input
+                  type="date"
+                  value={draftSubDueDate}
+                  onChange={e => setDraftSubDueDate(e.target.value)}
+                  title="Sub-task due date (optional)"
+                  className="px-2 py-1 bg-slate-50 border border-gray-300 rounded-md text-[11px] text-slate-700"
+                />
+                <button
+                  type="button"
+                  disabled={!draftSubTitle.trim()}
+                  onClick={handleAddDraftSubtask}
+                  className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-900 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="w-3 h-3" /> Add Sub-task
+                </button>
+              </div>
+            </div>
           )}
-          <button
-            type="submit"
-            disabled={!title.trim()}
-            className="px-3 py-1.5 rounded-lg text-white font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40"
-            style={{ backgroundColor: primaryColor }}
-          >
-            <Plus className="w-3.5 h-3.5" /> Add
-          </button>
         </form>
       )}
 
-      {/* Rolling Weekly Sections (Current & Upcoming on Top -> Minimized Previous Weeks Below) */}
+      {displayMode === 'weekly' ? (
+      /* DISPLAY MODE 1: WEEKLY-WISE (Current & Upcoming on Top -> Minimized Previous Weeks Below) */
       <div className="space-y-2.5">
         {weeklyBuckets.map(bucket => {
           const expanded = isWeekExpanded(bucket.weekStartYmd);
@@ -741,7 +1203,9 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
                 </div>
               ) : (
                 <div className="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100 overflow-hidden">
-                  {bucket.weekTasks.map(renderTaskCard)}
+                  {bucket.weekTasks.map(task =>
+                    renderTaskCard(task, { filterWeekStart: bucket.weekStartYmd })
+                  )}
                   {bucket.weekLocalBlocks.map(item => {
                     const todayYmd = new Date().toISOString().slice(0, 10);
                     const isOverdue = Boolean(item.date && item.date < todayYmd && !item.completed);
@@ -855,6 +1319,93 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
           );
         })}
       </div>
+      ) : (
+      /* DISPLAY MODE 2: TASK-WISE (Grouped by Main Task Title with all Sub-tasks & Due Dates) */
+      <div className="space-y-2.5">
+        {filteredTasks.length === 0 && filteredLocalBlocks.length === 0 ? (
+          <div className="p-6 border border-dashed border-gray-200 rounded-xl text-center text-xs text-gray-500">
+            {filter === 'all'
+              ? 'No tasks yet — add a task title and optional sub-tasks above.'
+              : 'No tasks match the selected status filter.'}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredTasks.map(task => (
+              <div
+                key={`taskwise-${task.id}`}
+                className="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden"
+              >
+                {renderTaskCard(task)}
+              </div>
+            ))}
+            {filteredLocalBlocks.length > 0 && (
+              <div className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+                {filteredLocalBlocks.map(item => (
+                  <div
+                    key={item.id}
+                    className={`px-3 py-2 flex items-center justify-between gap-2 ${
+                      item.completed ? 'bg-slate-50/70' : 'hover:bg-slate-50/50'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => canEdit && onToggleTodo(item)}
+                        className={`mt-0.5 shrink-0 ${canEdit ? 'cursor-pointer' : 'cursor-default'}`}
+                      >
+                        {item.completed ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        ) : (
+                          <Circle className="w-4 h-4 text-slate-400 hover:text-[#9E1B32]" />
+                        )}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`text-xs font-bold ${item.completed ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                            {item.title}
+                          </span>
+                          {item.date && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.2 rounded border bg-slate-50 text-slate-600 border-gray-200 inline-flex items-center gap-1">
+                              <CalendarIcon className="w-2.5 h-2.5" /> {item.date}
+                            </span>
+                          )}
+                        </div>
+                        {item.body && (
+                          <p className="text-[11px] text-slate-500 leading-snug">
+                            <LinkedReferenceText text={item.body} />
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onEditBlock(item)}
+                          className="p-1 text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
+                          title="Edit task details"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteBlock(item.id)}
+                          className="p-1 text-red-500 hover:bg-red-50 rounded cursor-pointer"
+                          title="Delete task"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      )}
     </div>
   );
 };
