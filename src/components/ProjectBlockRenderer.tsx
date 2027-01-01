@@ -20,6 +20,7 @@ import {
 import { ProjectContentBlock, ProjectContentBlockType } from '../types';
 import { isBoxUrl, isSafeDataDocumentUrl, openOrDownloadResource, resolveAssetUrl, resolveReferenceUrl, toBoxEmbedUrl } from '../lib/boxUtils';
 import { LinkedReferenceText } from './LinkedReferenceText';
+import { AttachmentLinksBar } from './MultiAttachmentsField';
 import { RichBlogContent } from './RichBlogContent';
 
 export interface BlockTypeMeta {
@@ -244,6 +245,7 @@ export const ProjectBlockRenderer: React.FC<ProjectBlockRendererProps> = ({
             )}
           </div>
         )}
+        <AttachmentLinksBar items={block.references} compact />
       </section>
     );
   }
@@ -277,6 +279,7 @@ export const ProjectBlockRenderer: React.FC<ProjectBlockRendererProps> = ({
         ) : (
           <p className="text-xs text-slate-400 italic">No list items added yet.</p>
         )}
+        <AttachmentLinksBar items={block.references} compact />
       </section>
     );
   }
@@ -300,6 +303,7 @@ export const ProjectBlockRenderer: React.FC<ProjectBlockRendererProps> = ({
           <div>
             <p className="text-xs font-bold text-slate-800">{block.caption || block.title}</p>
             {block.body && <p className="text-[11px] text-slate-500 mt-0.5 whitespace-pre-line text-justify"><LinkedReferenceText text={block.body} /></p>}
+            <AttachmentLinksBar items={block.references} compact />
           </div>
           {editActions}
         </figcaption>
@@ -435,6 +439,7 @@ export const ProjectBlockRenderer: React.FC<ProjectBlockRendererProps> = ({
               justifyByDefault
             />
           )}
+          <AttachmentLinksBar items={block.references} compact />
         </div>
 
         {editActions}

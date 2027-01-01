@@ -108,12 +108,23 @@ export function resolveTaskWeekStartYmd(item: {
   due_date?: string | null;
   date?: string | null;
   created_at?: string | null;
+  subtasks?: Array<{ due_date?: string | null }>;
 }): string {
+  const due = item.due_date ?? item.date;
+  const hasParentDue = Boolean(due && parseYmdLocal(due));
+  const subWeeks = Array.isArray(item.subtasks)
+    ? item.subtasks
+        .map(sub => (sub?.due_date && parseYmdLocal(sub.due_date) ? getWeekStartYmd(sub.due_date) : null))
+        .filter((w): w is string => Boolean(w))
+    : [];
+
+  if (!hasParentDue && subWeeks.length > 0) {
+    return [...subWeeks].sort()[0];
+  }
   if (item.week_start && parseYmdLocal(item.week_start)) {
     return getWeekStartYmd(item.week_start);
   }
-  const due = item.due_date ?? item.date;
-  if (due && parseYmdLocal(due)) {
+  if (hasParentDue && due) {
     return getWeekStartYmd(due);
   }
   if (item.created_at) {
@@ -159,12 +170,25 @@ export function formatWeekRangeLabel(weekStartYmd: string): string {
     day: 'numeric',
     ...(sameYear ? {} : { year: 'numeric' }),
   });
-  const endStr = end.toLocaleDateString('en-US', {
-    ...(sameMonth ? {} : { month: 'short' }),
-    day: 'numeric',
-    year: 'numeric',
-  });
+  const endStr = sameMonth
+    ? `${end.getDate()}, ${end.getFullYear()}`
+    : end.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
   return `${startStr} – ${endStr}`;
+}
+
+export function getEarliestSubtaskWeekStartYmd(
+  subtasks?: Array<{ due_date?: string | null }>
+): string | null {
+  if (!Array.isArray(subtasks)) return null;
+  const weeks = subtasks
+    .map(sub => (sub?.due_date && parseYmdLocal(sub.due_date) ? getWeekStartYmd(sub.due_date) : null))
+    .filter((w): w is string => Boolean(w))
+    .sort();
+  return weeks[0] || null;
 }
 
 /**
@@ -178,14 +202,16 @@ export function getTaskWeekStartsYmd(item: {
   created_at?: string | null;
   subtasks?: Array<{ due_date?: string | null }>;
 }): string[] {
-  const weeks = new Set<string>([resolveTaskWeekStartYmd(item)]);
-  if (Array.isArray(item.subtasks)) {
-    item.subtasks.forEach(sub => {
-      if (sub?.due_date && parseYmdLocal(sub.due_date)) {
-        weeks.add(getWeekStartYmd(sub.due_date));
-      }
-    });
+  const subWeeks = Array.isArray(item.subtasks)
+    ? item.subtasks
+        .map(sub => (sub?.due_date && parseYmdLocal(sub.due_date) ? getWeekStartYmd(sub.due_date) : null))
+        .filter((w): w is string => Boolean(w))
+    : [];
+  const hasParentDue = Boolean((item.due_date ?? item.date) && parseYmdLocal(item.due_date ?? item.date));
+  if (!hasParentDue && subWeeks.length > 0) {
+    return Array.from(new Set(subWeeks));
   }
+  const weeks = new Set<string>([resolveTaskWeekStartYmd(item), ...subWeeks]);
   return Array.from(weeks);
 }
 

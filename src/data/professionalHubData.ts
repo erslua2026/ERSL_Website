@@ -1,3 +1,5 @@
+import type { ProjectReferenceLink } from '../types';
+
 export interface ProfSubSection {
   id: string;
   label: string;
@@ -14,6 +16,7 @@ export interface ProfResourceLink {
   url: string;
   boxUrl?: string;
   tags: string[];
+  attachments?: ProjectReferenceLink[];
 }
 
 export interface HubCategoryOption {

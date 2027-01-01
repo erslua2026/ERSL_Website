@@ -29,6 +29,7 @@ import {
   daysUntilDue,
   fetchWorkplanMatrixSnapshot,
   formatWeekRangeLabel,
+  getEarliestSubtaskWeekStartYmd,
   getTaskWeekStartsYmd,
   getWeekBadgeLabel,
   getWeekClassification,
@@ -96,6 +97,7 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
   const [draftSubTitle, setDraftSubTitle] = useState('');
   const [draftSubDueDate, setDraftSubDueDate] = useState('');
   const [editingTaskDueId, setEditingTaskDueId] = useState<string | null>(null);
+  const [editTaskDueDraft, setEditTaskDueDraft] = useState('');
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTaskDraft, setEditTaskDraft] = useState<{
     title: string;
@@ -198,15 +200,20 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
 
   const handleAddDraftSubtask = () => {
     if (!draftSubTitle.trim()) return;
-    setDraftSubtasks(prev => [
-      ...prev,
+    const nextList: WorkplanSubTask[] = [
+      ...draftSubtasks,
       {
         id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: draftSubTitle.trim(),
         due_date: draftSubDueDate || null,
         status: 'not_started',
       },
-    ]);
+    ];
+    setDraftSubtasks(nextList);
+    if (!dueDate) {
+      const earliest = getEarliestSubtaskWeekStartYmd(nextList);
+      if (earliest) setTargetWeekStart(earliest);
+    }
     setDraftSubTitle('');
     setDraftSubDueDate('');
   };
@@ -225,7 +232,10 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
           },
         ]
       : draftSubtasks;
-    const resolvedWeek = dueDate ? getWeekStartYmd(dueDate) : targetWeekStart || currentWeekStart;
+    const earliestSubWeek = getEarliestSubtaskWeekStartYmd(pendingSubtasks);
+    const resolvedWeek = dueDate
+      ? getWeekStartYmd(dueDate)
+      : earliestSubWeek || targetWeekStart || currentWeekStart;
     if (person) {
       const newTask: WorkplanTask = {
         id: `task-${Date.now()}`,
@@ -562,8 +572,14 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
         label: `In 2 Weeks (${formatWeekRangeLabel(addWeeksToYmd(currentWeekStart, 2))})`,
       },
     ];
+    if (targetWeekStart && !opts.some(o => o.value === targetWeekStart)) {
+      opts.push({
+        value: targetWeekStart,
+        label: `${getWeekBadgeLabel(targetWeekStart, currentWeekStart)} (${formatWeekRangeLabel(targetWeekStart)})`,
+      });
+    }
     return opts;
-  }, [currentWeekStart]);
+  }, [currentWeekStart, targetWeekStart]);
 
   const isWeekExpanded = (weekStartYmd: string) => {
     if (expandedWeeks[weekStartYmd] !== undefined) return expandedWeeks[weekStartYmd];
@@ -733,8 +749,22 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
                     <span className="inline-flex items-center gap-1">
                       <input
                         type="date"
-                        value={task.due_date || ''}
-                        onChange={e => handleUpdateTaskDueDate(task, e.target.value || null)}
+                        value={editTaskDueDraft}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setEditTaskDueDraft(val);
+                          if (/^(19|20)\d{2}-\d{2}-\d{2}$/.test(val)) {
+                            handleUpdateTaskDueDate(task, val);
+                          }
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' && /^(19|20)\d{2}-\d{2}-\d{2}$/.test(editTaskDueDraft)) {
+                            e.preventDefault();
+                            handleUpdateTaskDueDate(task, editTaskDueDraft);
+                          } else if (e.key === 'Escape') {
+                            setEditingTaskDueId(null);
+                          }
+                        }}
                         autoFocus
                         className="px-1.5 py-0.2 bg-white border border-[#9E1B32] rounded text-[10px] text-slate-800"
                       />
@@ -760,7 +790,11 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
                     <button
                       type="button"
                       disabled={!canEdit}
-                      onClick={() => canEdit && setEditingTaskDueId(task.id)}
+                      onClick={() => {
+                        if (!canEdit) return;
+                        setEditingTaskDueId(task.id);
+                        setEditTaskDueDraft(task.due_date || '');
+                      }}
                       className={`text-[10px] font-bold px-1.5 py-0.2 rounded border inline-flex items-center gap-1 ${
                         canEdit ? 'cursor-pointer hover:opacity-85' : 'cursor-default'
                       } ${
@@ -778,7 +812,10 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
                     canEdit && (
                       <button
                         type="button"
-                        onClick={() => setEditingTaskDueId(task.id)}
+                        onClick={() => {
+                          setEditingTaskDueId(task.id);
+                          setEditTaskDueDraft('');
+                        }}
                         className="text-[10px] font-semibold text-slate-400 hover:text-[#9E1B32] inline-flex items-center gap-0.5 cursor-pointer"
                         title="Set due date"
                       >
@@ -853,9 +890,13 @@ export const StudentTodoView: React.FC<StudentTodoViewProps> = ({
           primaryColor={primaryColor}
           filterWeekStart={filterWeekStart}
           parentInFilteredWeek={parentInFilteredWeek}
-          onChangeSubtasks={nextSubtasks =>
-            handleUpdateWorkplanTaskPatch(task.id, { subtasks: nextSubtasks })
-          }
+          onChangeSubtasks={nextSubtasks => {
+            const nextSubWeek = !task.due_date ? getEarliestSubtaskWeekStartYmd(nextSubtasks) : null;
+            handleUpdateWorkplanTaskPatch(task.id, {
+              subtasks: nextSubtasks,
+              ...(nextSubWeek ? { week_start: nextSubWeek } : {}),
+            });
+          }}
         />
 
         {openChatTaskId === task.id && (

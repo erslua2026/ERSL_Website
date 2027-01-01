@@ -15,6 +15,7 @@ import {
 import { BoxUploadButton, BoxUploadEntityContext } from './BoxUploadButton';
 import type { BoxFileDestination, BoxImageCategory } from '../lib/boxSync';
 import { ImageUploadField } from './ImageUploadField';
+import { cleanAttachmentList, MultiAttachmentsField } from './MultiAttachmentsField';
 import {
   formatInvestigatorsSummary,
   parseLegacyInvestigators,
@@ -591,14 +592,7 @@ export const BlockEditorModal: React.FC<BlockEditorModalProps> = ({
       alert('Please upload a local photo, paste from clipboard, or enter an image URL.');
       return;
     }
-    const cleanedRefs = references
-      .filter(r => r.url.trim())
-      .map(r => ({
-        id: r.id || `ref-${Date.now()}`,
-        label: r.label.trim() || 'Reference Link',
-        url: r.url.trim(),
-        kind: r.kind || 'other',
-      }));
+    const cleanedRefs = cleanAttachmentList(references);
     onSave({
       ...(existing || {}),
       id: existing?.id || `blk-${Date.now()}`,
@@ -780,78 +774,18 @@ export const BlockEditorModal: React.FC<BlockEditorModalProps> = ({
             </div>
           )}
 
-          {/* Corresponding Result Reference Links Builder (Paper / Dataset / Code / Demo App / Box) */}
-          <div className="bg-slate-50 border border-gray-200 rounded-xl p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label className="font-bold text-slate-800">
-                Linked Results &amp; Reference Links (Paper / Dataset / Code / App)
-              </label>
-              <button
-                type="button"
-                onClick={() =>
-                  setReferences(prev => [
-                    ...prev,
-                    { id: `ref-${Date.now()}-${prev.length}`, label: '', url: '', kind: 'paper' },
-                  ])
-                }
-                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3 h-3" /> Add Reference Link
-              </button>
-            </div>
-            {references.length === 0 ? (
-              <p className="text-[10px] text-slate-500">
-                Optional: attach direct links to papers (DOI), datasets, GitHub repos, interactive result apps, or Box files for this section.
-              </p>
-            ) : (
-              <div className="space-y-1.5">
-                {references.map((r, idx) => (
-                  <div key={r.id} className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center bg-white p-2 rounded-lg border border-gray-200">
-                    <select
-                      value={r.kind || 'other'}
-                      onChange={e =>
-                        setReferences(prev =>
-                          prev.map((x, i) => (i === idx ? { ...x, kind: e.target.value as ProjectReferenceLink['kind'] } : x))
-                        )
-                      }
-                      className="sm:col-span-3 p-1.5 border border-gray-300 rounded text-[11px] font-bold bg-slate-50"
-                    >
-                      <option value="paper">Paper / DOI</option>
-                      <option value="dataset">Dataset</option>
-                      <option value="code">Code / Model</option>
-                      <option value="demo">Live Result / App</option>
-                      <option value="box">Box Archive</option>
-                      <option value="other">Other Link</option>
-                    </select>
-                    <input
-                      value={r.label}
-                      onChange={e =>
-                        setReferences(prev => prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))
-                      }
-                      placeholder="Label (e.g., Full Manuscript DOI)"
-                      className="sm:col-span-4 p-1.5 border border-gray-300 rounded text-[11px]"
-                    />
-                    <input
-                      value={r.url}
-                      onChange={e =>
-                        setReferences(prev => prev.map((x, i) => (i === idx ? { ...x, url: e.target.value } : x)))
-                      }
-                      placeholder="https://... or 10.1016/..."
-                      className="sm:col-span-4 p-1.5 border border-gray-300 rounded text-[11px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setReferences(prev => prev.filter((_, i) => i !== idx))}
-                      className="sm:col-span-1 p-1 text-red-500 hover:bg-red-50 rounded cursor-pointer flex justify-center font-bold"
-                      title="Remove link"
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Multiple Attached Files & Different Kinds of Reference Links (Paper / Dataset / Code / App / Box / Files) */}
+          <MultiAttachmentsField
+            items={references}
+            onChange={setReferences}
+            heading="Attached Files & Reference Links"
+            helperText="Attach multiple local files (PDF, Word, Excel, code, datasets, images), browse UA Box folders, or add links of different kinds (Papers/DOI, Datasets, Code, Live Apps)."
+            destination={
+              uploadDestination ||
+              (type === 'dataset' ? 'datasets' : type === 'software' ? 'software' : 'projects')
+            }
+            entityContext={entityContext}
+          />
 
           {type === 'dataset' && (
             <div>

@@ -35,6 +35,7 @@ import { StudentSubPage } from './components/StudentSubPage';
 import { ThemeSubPage } from './components/ThemeSubPage';
 import { InstrumentSubPage } from './components/InstrumentSubPage';
 import { CustomPageView } from './components/CustomPageView';
+import { AttachmentLinksBar } from './components/MultiAttachmentsField';
 import { SiteCustomizerModal } from './components/SiteCustomizerModal';
 import { isSafeDataDocumentUrl, openOrDownloadResource, resolveAssetUrl, sanitizeExternalUrl } from './lib/boxUtils';
 import { getInstrumentStatusMeta } from './lib/instrumentUtils';
@@ -2023,7 +2024,13 @@ export default function App() {
       appendAuditLog('DELETE_SOFTWARE', displayName);
     } else if (itemType === 'teaching') {
       const victim = teachingList.find(t => t.id === id);
-      if (victim) deleteBoxFilesByUrls([victim.link]);
+      if (victim) {
+        deleteBoxFilesByUrls([
+          victim.link,
+          victim.boxUrl,
+          ...(victim.attachments?.map(a => a.url) || []),
+        ]);
+      }
       const updated = teachingList.filter(t => t.id !== id);
       setTeachingList(updated);
       try { localStorage.setItem('ersl_teaching', JSON.stringify(updated)); } catch { }
@@ -5039,6 +5046,11 @@ export default function App() {
                                             type="button"
                                             onClick={() => {
                                               if (confirm(`Delete the bulletin "${b.title}"?`)) {
+                                                deleteBoxFilesByUrls([
+                                                  b.image,
+                                                  b.link,
+                                                  ...(b.attachments?.map(a => a.url) || []),
+                                                ]);
                                                 const next = bulletins.filter(x => x.id !== b.id);
                                                 setBulletins(next);
                                                 syncSiteContentToCloud({ bulletins: next });
@@ -5061,6 +5073,11 @@ export default function App() {
                                       </div>
                                     )}
                                     <p className="text-gray-600 text-xs mt-2 leading-relaxed whitespace-pre-wrap text-justify">{b.content}</p>
+                                    {b.attachments && b.attachments.length > 0 && (
+                                      <div className="mt-2">
+                                        <AttachmentLinksBar items={b.attachments} compact />
+                                      </div>
+                                    )}
                                   </div>
 
                                   <div className="border-t border-gray-100 pt-2.5 mt-4 flex flex-wrap items-center justify-between gap-2 text-[10px] text-gray-400 font-bold">

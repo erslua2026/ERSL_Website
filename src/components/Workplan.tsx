@@ -15,6 +15,7 @@ import {
   addWeeksToYmd,
   buildWeeklyPlanMarkdown,
   formatWeekRangeLabel,
+  getEarliestSubtaskWeekStartYmd,
   getTaskWeekStartsYmd,
   getWeekBadgeLabel,
   getWeekClassification,
@@ -197,6 +198,7 @@ export const Workplan: React.FC<{
   const [expandedWeeks, setExpandedWeeks] = useState<Record<string, boolean>>({});
   const [boxSyncByWeek, setBoxSyncByWeek] = useState<Record<string, 'idle' | 'syncing' | 'synced' | 'error'>>({});
   const [editingDueTaskId, setEditingDueTaskId] = useState<string | null>(null);
+  const [editingDueDraft, setEditingDueDraft] = useState('');
   const [showFormSubtasks, setShowFormSubtasks] = useState(false);
   const [draftFormSubtasks, setDraftFormSubtasks] = useState<WorkplanSubTask[]>([]);
   const [draftSubTitle, setDraftSubTitle] = useState('');
@@ -536,15 +538,20 @@ export const Workplan: React.FC<{
 
   const handleAddDraftFormSubtask = () => {
     if (!draftSubTitle.trim()) return;
-    setDraftFormSubtasks(prev => [
-      ...prev,
+    const nextList: WorkplanSubTask[] = [
+      ...draftFormSubtasks,
       {
         id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: draftSubTitle.trim(),
         due_date: draftSubDueDate || null,
         status: 'not_started',
       },
-    ]);
+    ];
+    setDraftFormSubtasks(nextList);
+    if (!form.due_date) {
+      const earliest = getEarliestSubtaskWeekStartYmd(nextList);
+      if (earliest) setForm(prev => ({ ...prev, week_start: earliest }));
+    }
     setDraftSubTitle('');
     setDraftSubDueDate('');
   };
@@ -572,7 +579,10 @@ export const Workplan: React.FC<{
         ]
       : draftFormSubtasks;
 
-    const targetWeek = form.due_date ? getWeekStartYmd(form.due_date) : (form.week_start || currentWeekStart);
+    const earliestSubWeek = getEarliestSubtaskWeekStartYmd(pendingSubtasks);
+    const targetWeek = form.due_date
+      ? getWeekStartYmd(form.due_date)
+      : earliestSubWeek || form.week_start || currentWeekStart;
     const newTask: Task = {
       id: 'task-' + Date.now(),
       title: form.title,
@@ -832,8 +842,8 @@ export const Workplan: React.FC<{
     );
   }, [memberStats, isAdmin, currentUser?.id, currentUser?.email, aliasMap]);
 
-  const weekOptions = useMemo(
-    () => [
+  const weekOptions = useMemo(() => {
+    const opts = [
       { value: currentWeekStart, label: `This Week (${formatWeekRangeLabel(currentWeekStart)})` },
       {
         value: addWeeksToYmd(currentWeekStart, 1),
@@ -843,9 +853,15 @@ export const Workplan: React.FC<{
         value: addWeeksToYmd(currentWeekStart, 2),
         label: `In 2 Weeks (${formatWeekRangeLabel(addWeeksToYmd(currentWeekStart, 2))})`,
       },
-    ],
-    [currentWeekStart]
-  );
+    ];
+    if (form.week_start && !opts.some(o => o.value === form.week_start)) {
+      opts.push({
+        value: form.week_start,
+        label: `${getWeekBadgeLabel(form.week_start, currentWeekStart)} (${formatWeekRangeLabel(form.week_start)})`,
+      });
+    }
+    return opts;
+  }, [currentWeekStart, form.week_start]);
 
   const weeklyBuckets = useMemo(() => {
     const keys = new Set<string>([currentWeekStart]);
@@ -1609,14 +1625,29 @@ export const Workplan: React.FC<{
                                   <span className="inline-flex items-center gap-1.5">
                                     <input
                                       type="date"
-                                      value={t.due_date || ''}
+                                      value={editingDueDraft}
                                       onChange={e => {
-                                        const val = e.target.value || null;
-                                        update(t.id, {
-                                          due_date: val,
-                                          ...(val ? { week_start: getWeekStartYmd(val) } : {}),
-                                        });
-                                        setEditingDueTaskId(null);
+                                        const val = e.target.value;
+                                        setEditingDueDraft(val);
+                                        if (/^(19|20)\d{2}-\d{2}-\d{2}$/.test(val)) {
+                                          update(t.id, {
+                                            due_date: val,
+                                            week_start: getWeekStartYmd(val),
+                                          });
+                                          setEditingDueTaskId(null);
+                                        }
+                                      }}
+                                      onKeyDown={e => {
+                                        if (e.key === 'Enter' && /^(19|20)\d{2}-\d{2}-\d{2}$/.test(editingDueDraft)) {
+                                          e.preventDefault();
+                                          update(t.id, {
+                                            due_date: editingDueDraft,
+                                            week_start: getWeekStartYmd(editingDueDraft),
+                                          });
+                                          setEditingDueTaskId(null);
+                                        } else if (e.key === 'Escape') {
+                                          setEditingDueTaskId(null);
+                                        }
                                       }}
                                       autoFocus
                                       className="px-2 py-0.5 bg-white border border-[#9E1B32] rounded text-[11px] text-slate-800"
@@ -1644,7 +1675,10 @@ export const Workplan: React.FC<{
                                 ) : (
                                   <button
                                     type="button"
-                                    onClick={() => setEditingDueTaskId(duePickerKey)}
+                                    onClick={() => {
+                                      setEditingDueTaskId(duePickerKey);
+                                      setEditingDueDraft(t.due_date || '');
+                                    }}
                                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer hover:opacity-85 ${
                                       overdue
                                         ? 'bg-red-50 text-red-700 border-red-200 font-bold'
@@ -1698,7 +1732,13 @@ export const Workplan: React.FC<{
                             primaryColor={accentColor}
                             filterWeekStart={bucket.weekStartYmd}
                             parentInFilteredWeek={parentInWeek}
-                            onChangeSubtasks={nextSubtasks => update(t.id, { subtasks: nextSubtasks })}
+                            onChangeSubtasks={nextSubtasks => {
+                              const nextSubWeek = !t.due_date ? getEarliestSubtaskWeekStartYmd(nextSubtasks) : null;
+                              update(t.id, {
+                                subtasks: nextSubtasks,
+                                ...(nextSubWeek ? { week_start: nextSubWeek } : {}),
+                              });
+                            }}
                           />
 
                           {/* Inline comment box preview if toggled */}
@@ -1756,14 +1796,29 @@ export const Workplan: React.FC<{
                           <span className="inline-flex items-center gap-1.5">
                             <input
                               type="date"
-                              value={t.due_date || ''}
+                              value={editingDueDraft}
                               onChange={e => {
-                                const val = e.target.value || null;
-                                update(t.id, {
-                                  due_date: val,
-                                  ...(val ? { week_start: getWeekStartYmd(val) } : {}),
-                                });
-                                setEditingDueTaskId(null);
+                                const val = e.target.value;
+                                setEditingDueDraft(val);
+                                if (/^(19|20)\d{2}-\d{2}-\d{2}$/.test(val)) {
+                                  update(t.id, {
+                                    due_date: val,
+                                    week_start: getWeekStartYmd(val),
+                                  });
+                                  setEditingDueTaskId(null);
+                                }
+                              }}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' && /^(19|20)\d{2}-\d{2}-\d{2}$/.test(editingDueDraft)) {
+                                  e.preventDefault();
+                                  update(t.id, {
+                                    due_date: editingDueDraft,
+                                    week_start: getWeekStartYmd(editingDueDraft),
+                                  });
+                                  setEditingDueTaskId(null);
+                                } else if (e.key === 'Escape') {
+                                  setEditingDueTaskId(null);
+                                }
                               }}
                               autoFocus
                               className="px-2 py-0.5 bg-white border border-[#9E1B32] rounded text-[11px] text-slate-800"
@@ -1791,7 +1846,10 @@ export const Workplan: React.FC<{
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setEditingDueTaskId(duePickerKey)}
+                            onClick={() => {
+                              setEditingDueTaskId(duePickerKey);
+                              setEditingDueDraft(t.due_date || '');
+                            }}
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer hover:opacity-85 ${
                               overdue
                                 ? 'bg-red-50 text-red-700 border-red-200 font-bold'
@@ -1841,7 +1899,13 @@ export const Workplan: React.FC<{
                     subtasks={t.subtasks || []}
                     canEdit={true}
                     primaryColor={accentColor}
-                    onChangeSubtasks={nextSubtasks => update(t.id, { subtasks: nextSubtasks })}
+                    onChangeSubtasks={nextSubtasks => {
+                      const nextSubWeek = !t.due_date ? getEarliestSubtaskWeekStartYmd(nextSubtasks) : null;
+                      update(t.id, {
+                        subtasks: nextSubtasks,
+                        ...(nextSubWeek ? { week_start: nextSubWeek } : {}),
+                      });
+                    }}
                   />
                 </div>
               );
@@ -2018,7 +2082,13 @@ export const Workplan: React.FC<{
                 subtasks={activeTaskModal.subtasks || []}
                 canEdit={true}
                 primaryColor={accentColor}
-                onChangeSubtasks={nextSubtasks => update(activeTaskModal.id, { subtasks: nextSubtasks })}
+                onChangeSubtasks={nextSubtasks => {
+                  const nextSubWeek = !activeTaskModal.due_date ? getEarliestSubtaskWeekStartYmd(nextSubtasks) : null;
+                  update(activeTaskModal.id, {
+                    subtasks: nextSubtasks,
+                    ...(nextSubWeek ? { week_start: nextSubWeek } : {}),
+                  });
+                }}
               />
               <CommentBox 
                 list={comments[activeTaskModal.id] || []} 

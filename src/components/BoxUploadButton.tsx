@@ -44,9 +44,11 @@ interface BoxUploadButtonProps {
   label?: string;
   accept?: string;
   currentValue?: string;
+  multiple?: boolean;
   entityContext?: BoxUploadEntityContext;
   onClear?: () => void;
-  onUploaded: (url: string, fileName: string) => void;
+  onUploaded?: (url: string, fileName: string) => void;
+  onUploadedMany?: (items: Array<{ url: string; fileName: string }>) => void;
 }
 
 function inferCategoryFromDestination(
@@ -67,13 +69,18 @@ export const BoxUploadButton: React.FC<BoxUploadButtonProps> = ({
   label = 'Upload Local File / Document',
   accept = '*/*',
   currentValue,
+  multiple = false,
   entityContext,
   onClear,
   onUploaded,
+  onUploadedMany,
 }) => {
+  const allowMultiple = Boolean(multiple || onUploadedMany);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgressText, setUploadProgressText] = useState('');
   const [dragging, setDragging] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'info' | 'err'; text: string } | null>(null);
+  const [linkedInSessionIds, setLinkedInSessionIds] = useState<Record<string, boolean>>({});
 
   // Box -> Web Browser State
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -119,40 +126,77 @@ export const BoxUploadButton: React.FC<BoxUploadButtonProps> = ({
       )
     : `06_Website_Data_Sync/${destination}`;
 
-  const processFile = async (file: File) => {
+  const processFiles = async (fileList: File[]) => {
+    if (fileList.length === 0) return;
     setUploading(true);
     setStatusMsg(null);
-    try {
-      const res = await uploadDocumentWithBoxFallback(file, effectiveUploadDestination, {
+    const uploadedItems: Array<{ url: string; fileName: string; uploadedToBox: boolean }> = [];
+    const errors: string[] = [];
+
+    for (let i = 0; i < fileList.length; i++) {
+      const file = fileList[i];
+      if (fileList.length > 1) {
+        setUploadProgressText(`Uploading ${i + 1} of ${fileList.length}...`);
+      }
+      try {
+        const res = await uploadDocumentWithBoxFallback(file, effectiveUploadDestination, {
+          isPrivate: uploadAsPrivate,
+        });
+        uploadedItems.push({ url: res.url, fileName: res.fileName, uploadedToBox: res.uploadedToBox });
+        if (!onUploadedMany && onUploaded) {
+          onUploaded(res.url, res.fileName);
+        }
+      } catch (err: any) {
+        errors.push(
+          `${file.name}: ${
+            err?.message ||
+            'Exceeds 3.5MB browser fallback. Drop it into your Box folder and click "Browse Box Folder".'
+          }`
+        );
+      }
+    }
+
+    if (uploadedItems.length > 0 && onUploadedMany) {
+      onUploadedMany(uploadedItems.map(it => ({ url: it.url, fileName: it.fileName })));
+    }
+
+    if (uploadedItems.length > 0 && pickerOpen) {
+      loadBoxFolder({
+        category: pickerCategory,
         isPrivate: uploadAsPrivate,
+        folderName: entityContext?.itemName
+          ? buildEntityBoxFolderName(entityContext.itemName, entityContext.itemId || 'Item')
+          : undefined,
       });
-      onUploaded(res.url, res.fileName);
+    }
+
+    if (errors.length > 0 && uploadedItems.length === 0) {
+      setStatusMsg({ type: 'err', text: errors.join(' ') });
+    } else if (errors.length > 0) {
+      setStatusMsg({
+        type: 'info',
+        text: `Attached ${uploadedItems.length} file(s). Some failed: ${errors.join(' ')}`,
+      });
+    } else if (uploadedItems.length === 1) {
+      const one = uploadedItems[0];
       setStatusMsg({
         type: 'ok',
-        text: res.uploadedToBox
-          ? `Uploaded to UA Box (${uploadAsPrivate ? 'Private' : 'Public'} · ${targetBoxPathPreview}): ${file.name}`
-          : `Attached locally & ready to save (${uploadAsPrivate ? 'Private' : 'Public'}): ${file.name}`,
+        text: one.uploadedToBox
+          ? `Uploaded to UA Box (${uploadAsPrivate ? 'Private' : 'Public'} · ${targetBoxPathPreview}): ${one.fileName}`
+          : `Attached locally & ready to save (${uploadAsPrivate ? 'Private' : 'Public'}): ${one.fileName}`,
       });
-      if (pickerOpen) {
-        loadBoxFolder({
-          category: pickerCategory,
-          isPrivate: uploadAsPrivate,
-          folderName: entityContext?.itemName
-            ? buildEntityBoxFolderName(entityContext.itemName, entityContext.itemId || 'Item')
-            : undefined,
-        });
-      }
-    } catch (err: any) {
+    } else if (uploadedItems.length > 1) {
       setStatusMsg({
-        type: 'err',
-        text:
-          err?.message ||
-          'File exceeds 3.5MB browser fallback. Drop it into your Box folder and click "Browse Box Folder" to link it here.',
+        type: 'ok',
+        text: `Uploaded & attached ${uploadedItems.length} files (${uploadAsPrivate ? 'Private' : 'Public'}).`,
       });
-    } finally {
-      setUploading(false);
     }
+
+    setUploadProgressText('');
+    setUploading(false);
   };
+
+  const processFile = async (file: File) => processFiles([file]);
 
   const loadBoxFolder = async (opts: {
     folderId?: string;
@@ -212,25 +256,34 @@ export const BoxUploadButton: React.FC<BoxUploadButtonProps> = ({
       setPickerError(linkRes.error || 'Unable to create shared link for this Box file.');
       return;
     }
-    onUploaded(chosenUrl, entry.name);
+    if (onUploadedMany) {
+      onUploadedMany([{ url: chosenUrl, fileName: entry.name }]);
+    } else if (onUploaded) {
+      onUploaded(chosenUrl, entry.name);
+    }
+    setLinkedInSessionIds(prev => ({ ...prev, [entry.id]: true }));
     setStatusMsg({
       type: 'ok',
       text: `Linked from UA Box: ${entry.name} (${formatBoxFileSize(entry.size)})`,
     });
-    setPickerOpen(false);
+    if (!allowMultiple) {
+      setPickerOpen(false);
+    }
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const picked: File[] = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (file) processFile(file);
+    if (picked.length === 0) return;
+    processFiles(allowMultiple ? picked : [picked[0]]);
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) processFile(file);
+    const dropped: File[] = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+    if (dropped.length === 0) return;
+    processFiles(allowMultiple ? dropped : [dropped[0]]);
   };
 
   const handlePasteEvent = (e: React.ClipboardEvent<HTMLDivElement>) => {
@@ -338,10 +391,11 @@ export const BoxUploadButton: React.FC<BoxUploadButtonProps> = ({
       <div className="flex flex-wrap items-center gap-2">
         <label className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 hover:bg-slate-800 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer transition-colors">
           {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
-          <span>{uploading ? 'Processing...' : label}</span>
+          <span>{uploading ? (uploadProgressText || 'Processing...') : label}</span>
           <input
             type="file"
             accept={accept}
+            multiple={allowMultiple}
             onChange={handleChange}
             disabled={uploading}
             className="hidden"
@@ -519,14 +573,18 @@ export const BoxUploadButton: React.FC<BoxUploadButtonProps> = ({
                       type="button"
                       disabled={linkingFileId === entry.id}
                       onClick={() => handleAttachBoxFile(entry)}
-                      className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
+                      className={`px-2.5 py-1 rounded text-white text-[10px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50 ${
+                        linkedInSessionIds[entry.id]
+                          ? 'bg-slate-700 hover:bg-slate-800'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
                     >
                       {linkingFileId === entry.id ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
                       ) : (
                         <Link2 className="w-3 h-3" />
                       )}
-                      <span>Attach</span>
+                      <span>{linkedInSessionIds[entry.id] ? 'Attached ✓' : 'Attach'}</span>
                     </button>
                   </div>
                 )

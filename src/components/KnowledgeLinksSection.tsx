@@ -10,8 +10,10 @@ import {
   X,
 } from 'lucide-react';
 import type { HubCategoryOption, ProfResourceLink, ProfSubSection } from '../data/professionalHubData';
+import type { ProjectReferenceLink } from '../types';
 import { isSafeDataDocumentUrl, openOrDownloadResource, sanitizeExternalUrl } from '../lib/boxUtils';
 import { BoxUploadButton } from './BoxUploadButton';
+import { AttachmentLinksBar, MultiAttachmentsField } from './MultiAttachmentsField';
 
 interface SubSectionTabsBarProps {
   subSections: ProfSubSection[];
@@ -583,6 +585,11 @@ export const KnowledgeLinksSection: React.FC<KnowledgeLinksSectionProps> = ({
                             #{t}
                           </span>
                         ))}
+                        {item.attachments && item.attachments.length > 0 && (
+                          <div className="w-full pt-0.5">
+                            <AttachmentLinksBar items={item.attachments} compact />
+                          </div>
+                        )}
                       </div>
                       {canEdit && (
                         <div className="flex items-center gap-1 shrink-0">
@@ -626,12 +633,14 @@ interface ResourceLinkModalProps {
   linkUrl: string;
   linkBoxUrl: string;
   linkTags: string;
+  linkAttachments?: ProjectReferenceLink[];
   onChangeTitle: (v: string) => void;
   onChangeCategory: (v: string) => void;
   onChangeDesc: (v: string) => void;
   onChangeUrl: (v: string) => void;
   onChangeBoxUrl: (v: string) => void;
   onChangeTags: (v: string) => void;
+  onChangeAttachments?: (v: ProjectReferenceLink[]) => void;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
 }
@@ -649,20 +658,22 @@ export const ResourceLinkModal: React.FC<ResourceLinkModalProps> = ({
   linkUrl,
   linkBoxUrl,
   linkTags,
+  linkAttachments = [],
   onChangeTitle,
   onChangeCategory,
   onChangeDesc,
   onChangeUrl,
   onChangeBoxUrl,
   onChangeTags,
+  onChangeAttachments,
   onClose,
   onSubmit,
 }) => {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-gray-100 overflow-hidden text-left">
-        <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-slate-50">
+      <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-gray-100 overflow-hidden text-left">
+        <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-slate-50 shrink-0">
           <h3 className="text-sm font-extrabold text-slate-900">
             {editingLink ? 'Edit Resource / Database Link' : 'Add Resource / Database Link'}
           </h3>
@@ -674,7 +685,7 @@ export const ResourceLinkModal: React.FC<ResourceLinkModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <form onSubmit={onSubmit} className="p-5 space-y-3.5 text-xs">
+        <form onSubmit={onSubmit} className="p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block font-bold text-gray-700 mb-1">Category *</label>
@@ -771,6 +782,15 @@ export const ResourceLinkModal: React.FC<ResourceLinkModalProps> = ({
               className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#9E1B32]"
             />
           </div>
+          {onChangeAttachments && (
+            <MultiAttachmentsField
+              items={linkAttachments}
+              onChange={onChangeAttachments}
+              heading="Additional Files & Links"
+              helperText="Attach extra guides, templates, scripts, datasets, or related links alongside the primary resource."
+              destination="general"
+            />
+          )}
           <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
             <button
               type="button"

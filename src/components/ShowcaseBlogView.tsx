@@ -33,6 +33,7 @@ import {
   resolveReferenceUrl,
 } from '../lib/boxUtils';
 import { RichBlogContent } from './RichBlogContent';
+import { ATTACHMENT_KIND_META } from './MultiAttachmentsField';
 
 interface ShowcaseBlogViewProps {
   resultTab: ProjectShowcaseTab;
@@ -46,41 +47,7 @@ interface ShowcaseBlogViewProps {
   onToggleSectionLevel?: (block: ProjectContentBlock) => void;
 }
 
-const REF_KIND_META: Record<
-  NonNullable<ProjectReferenceLink['kind']>,
-  { label: string; icon: React.ReactNode; pillCls: string }
-> = {
-  paper: {
-    label: 'Paper / DOI',
-    icon: <BookOpen className="w-3 h-3" />,
-    pillCls: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100',
-  },
-  dataset: {
-    label: 'Dataset',
-    icon: <Database className="w-3 h-3" />,
-    pillCls: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100',
-  },
-  code: {
-    label: 'Code / Model',
-    icon: <Code2 className="w-3 h-3" />,
-    pillCls: 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100',
-  },
-  demo: {
-    label: 'Result / App',
-    icon: <Rocket className="w-3 h-3" />,
-    pillCls: 'bg-rose-50 text-[#9E1B32] border-rose-200 hover:bg-rose-100',
-  },
-  box: {
-    label: 'Box Archive',
-    icon: <FolderGit2 className="w-3 h-3" />,
-    pillCls: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100',
-  },
-  other: {
-    label: 'Reference',
-    icon: <ExternalLink className="w-3 h-3" />,
-    pillCls: 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200',
-  },
-};
+const REF_KIND_META = ATTACHMENT_KIND_META;
 
 function RichBlogProse({ text }: { text: string }) {
   return <RichBlogContent content={text} justifyByDefault={false} />;

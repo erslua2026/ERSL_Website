@@ -256,7 +256,21 @@ export const TaskSubtasksPanel: React.FC<TaskSubtasksPanelProps> = ({
                             <input
                               type="date"
                               value={editDueDraft}
-                              onChange={e => handleSaveSubDueDate(sub.id, e.target.value || null)}
+                              onChange={e => {
+                                const val = e.target.value;
+                                setEditDueDraft(val);
+                                if (/^(19|20)\d{2}-\d{2}-\d{2}$/.test(val)) {
+                                  handleSaveSubDueDate(sub.id, val);
+                                }
+                              }}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' && /^(19|20)\d{2}-\d{2}-\d{2}$/.test(editDueDraft)) {
+                                  e.preventDefault();
+                                  handleSaveSubDueDate(sub.id, editDueDraft);
+                                } else if (e.key === 'Escape') {
+                                  setEditingDueId(null);
+                                }
+                              }}
                               className="px-1.5 py-0.2 bg-white border border-[#9E1B32] rounded text-[10px] text-slate-800"
                               autoFocus
                             />

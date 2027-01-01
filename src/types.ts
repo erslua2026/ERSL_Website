@@ -37,7 +37,7 @@ export interface ProjectReferenceLink {
   id: string;
   label: string;
   url: string;
-  kind?: 'paper' | 'dataset' | 'code' | 'demo' | 'box' | 'other';
+  kind?: 'paper' | 'dataset' | 'code' | 'demo' | 'box' | 'file' | 'image' | 'other';
 }
 
 export interface ProjectContentBlock {
@@ -377,6 +377,7 @@ export interface TeachingMaterial {
   link?: string;
   boxUrl?: string;
   tags?: string[];
+  attachments?: ProjectReferenceLink[];
   updatedAt: string;
 }
 
@@ -390,6 +391,7 @@ export interface BulletinItem {
   date: string;
   image?: string;
   link?: string;
+  attachments?: ProjectReferenceLink[];
 }
 
 export type LayoutMode = 'vertical-left' | 'vertical-right' | 'horizontal-top' | 'horizontal-compact';
@@ -411,6 +413,7 @@ export interface CustomBlock {
   body: string;
   url?: string;
   tag?: string;
+  attachments?: ProjectReferenceLink[];
 }
 
 export interface CustomSubTab {

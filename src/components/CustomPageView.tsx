@@ -3,7 +3,7 @@ import {
   Plus, Edit2, Trash2, Lock, Globe, ExternalLink, FolderGit2,
   Database, FileText, Image as ImageIcon, X, Save
 } from 'lucide-react';
-import { CustomBlock, CustomPageData, CustomSubTab, SubTabVisibility, User } from '../types';
+import { CustomBlock, CustomPageData, CustomSubTab, ProjectReferenceLink, SubTabVisibility, User } from '../types';
 import {
   isBoxUrl,
   isSafeDataDocumentUrl,
@@ -15,6 +15,11 @@ import {
 import { ImageUploadField } from './ImageUploadField';
 import { BoxUploadButton } from './BoxUploadButton';
 import { LinkedReferenceText } from './LinkedReferenceText';
+import {
+  AttachmentLinksBar,
+  cleanAttachmentList,
+  MultiAttachmentsField,
+} from './MultiAttachmentsField';
 import { RichBlogContent } from './RichBlogContent';
 import { RichBlogEditor } from './RichBlogEditor';
 import { stripRichHtmlToPlainText } from '../lib/richTextUtils';
@@ -54,6 +59,7 @@ export const CustomPageView: React.FC<CustomPageViewProps> = ({
   const [bBody, setBBody] = useState('');
   const [bUrl, setBUrl] = useState('');
   const [bTag, setBTag] = useState('');
+  const [bAttachments, setBAttachments] = useState<ProjectReferenceLink[]>([]);
 
   const activeSub = subTabs.find(s => s.id === activeSubId) || subTabs[0];
   const isAdmin = currentUser?.role === 'Admin';
@@ -110,12 +116,14 @@ export const CustomPageView: React.FC<CustomPageViewProps> = ({
     setBBody(existing?.body || '');
     setBUrl(existing?.url || '');
     setBTag(existing?.tag || '');
+    setBAttachments(Array.isArray(existing?.attachments) ? existing.attachments : []);
     setBlockModalOpen(true);
   };
 
   const saveBlock = (e: React.FormEvent) => {
     e.preventDefault();
     if (!bTitle.trim()) return;
+    const cleanedAttachments = cleanAttachmentList(bAttachments);
     const nextBlock: CustomBlock = {
       id: editingBlock?.id || `blk-${Date.now()}`,
       type: bType,
@@ -123,6 +131,7 @@ export const CustomPageView: React.FC<CustomPageViewProps> = ({
       body: bBody.trim(),
       url: bUrl.trim() || undefined,
       tag: bTag.trim() || undefined,
+      attachments: cleanedAttachments.length > 0 ? cleanedAttachments : undefined,
     };
     const nextBlocks = editingBlock
       ? activeSub.blocks.map(b => (b.id === editingBlock.id ? nextBlock : b))
@@ -501,6 +510,7 @@ export const CustomPageView: React.FC<CustomPageViewProps> = ({
                             </a>
                           ) : null
                         )}
+                        <AttachmentLinksBar items={block.attachments} compact />
                       </div>
                     ))}
                   </div>
@@ -607,13 +617,20 @@ export const CustomPageView: React.FC<CustomPageViewProps> = ({
                   </div>
                   <BoxUploadButton
                     destination={bType === 'dataset' ? 'datasets' : 'general'}
-                    label="Upload Local Document / File / Image"
+                    label="Upload Primary Local Document / File / Image"
                     currentValue={bUrl}
                     onClear={() => setBUrl('')}
                     onUploaded={(uploadedUrl) => setBUrl(uploadedUrl)}
                   />
                 </div>
               )}
+              <MultiAttachmentsField
+                items={bAttachments}
+                onChange={setBAttachments}
+                heading="Additional Files & Links"
+                helperText="Attach multiple files (PDF, Excel, code, datasets, images) or add extra external links / Box folders."
+                destination={bType === 'dataset' ? 'datasets' : 'general'}
+              />
               <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
                 <button type="button" onClick={() => setBlockModalOpen(false)} className="px-4 py-2 rounded-lg bg-slate-100 font-bold text-slate-600 cursor-pointer">Cancel</button>
                 <button type="submit" className="px-5 py-2 rounded-lg text-white font-bold flex items-center gap-1 cursor-pointer" style={{ backgroundColor: primaryColor }}>

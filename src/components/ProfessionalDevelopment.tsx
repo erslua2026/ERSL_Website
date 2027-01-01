@@ -5,12 +5,13 @@ import {
   Paperclip, FileSpreadsheet, FileCode, Archive, Check,
   Lightbulb, Edit2, Trash2, ClipboardPaste
 } from 'lucide-react';
-import type { User as UserType } from '../types';
+import type { ProjectReferenceLink, User as UserType } from '../types';
 import { SubPageHeader, SubPageHeaderPassProps } from './SubPageHeader';
 import { getCloudData, setCloudData } from '../lib/cloudStore';
 import { supabase } from '../lib/supabase';
 import { openOrDownloadResource } from '../lib/boxUtils';
 import { uploadDocumentWithBoxFallback } from '../lib/boxSync';
+import { cleanAttachmentList } from './MultiAttachmentsField';
 import {
   HubCategoryOption,
   initialProfGuideCategories,
@@ -468,6 +469,7 @@ export const ProfessionalDevelopment: React.FC<{
   const [linkUrl, setLinkUrl] = useState('');
   const [linkBoxUrl, setLinkBoxUrl] = useState('');
   const [linkTags, setLinkTags] = useState('');
+  const [linkAttachments, setLinkAttachments] = useState<ProjectReferenceLink[]>([]);
 
   const lastLocalEditAtRef = useRef<number>(0);
 
@@ -754,12 +756,14 @@ export const ProfessionalDevelopment: React.FC<{
     setLinkUrl(existing?.url || '');
     setLinkBoxUrl(existing?.boxUrl || '');
     setLinkTags((existing?.tags || []).join(', '));
+    setLinkAttachments(Array.isArray(existing?.attachments) ? existing.attachments : []);
     setLinkModalOpen(true);
   };
 
   const handleSaveResourceLink = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!linkTitle.trim() || (!linkUrl.trim() && !linkBoxUrl.trim())) return;
+    const cleanedAttachments = cleanAttachmentList(linkAttachments);
+    if (!linkTitle.trim() || (!linkUrl.trim() && !linkBoxUrl.trim() && cleanedAttachments.length === 0)) return;
     const catName = linkCategory.trim() || 'General';
     const targetSubId = editingLink?.subSectionId || activeSubSectionId;
     const saved: ProfResourceLink = {
@@ -768,9 +772,10 @@ export const ProfessionalDevelopment: React.FC<{
       category: catName,
       title: linkTitle.trim(),
       description: linkDesc.trim(),
-      url: (linkUrl.trim() || linkBoxUrl.trim()),
+      url: linkUrl.trim() || linkBoxUrl.trim() || cleanedAttachments[0]?.url || '',
       boxUrl: linkBoxUrl.trim() || undefined,
       tags: linkTags.split(',').map(t => t.trim()).filter(Boolean),
+      attachments: cleanedAttachments.length > 0 ? cleanedAttachments : undefined,
     };
     const nextLinks = editingLink
       ? resourceLinks.map(l => (l.id === editingLink.id ? saved : l))
@@ -1706,12 +1711,14 @@ export const ProfessionalDevelopment: React.FC<{
         linkUrl={linkUrl}
         linkBoxUrl={linkBoxUrl}
         linkTags={linkTags}
+        linkAttachments={linkAttachments}
         onChangeTitle={setLinkTitle}
         onChangeCategory={setLinkCategory}
         onChangeDesc={setLinkDesc}
         onChangeUrl={setLinkUrl}
         onChangeBoxUrl={setLinkBoxUrl}
         onChangeTags={setLinkTags}
+        onChangeAttachments={setLinkAttachments}
         onClose={() => {
           setLinkModalOpen(false);
           setEditingLink(null);

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { X, Save, Megaphone } from 'lucide-react';
-import { BulletinItem } from '../types';
+import { BulletinItem, ProjectReferenceLink } from '../types';
 import { BoxUploadButton } from './BoxUploadButton';
 import { ImageUploadField } from './ImageUploadField';
+import { cleanAttachmentList, MultiAttachmentsField } from './MultiAttachmentsField';
 
 interface BulletinModalProps {
   item: BulletinItem | null;
@@ -27,10 +28,14 @@ export const BulletinModal: React.FC<BulletinModalProps> = ({
   const [folder, setFolder] = useState(item?.folder || (defaultFolder && defaultFolder !== 'All' ? defaultFolder : 'General'));
   const [image, setImage] = useState(item?.image || '');
   const [link, setLink] = useState(item?.link || '');
+  const [attachments, setAttachments] = useState<ProjectReferenceLink[]>(
+    Array.isArray(item?.attachments) ? item.attachments : []
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !content.trim()) return;
+    const cleanedAttachments = cleanAttachmentList(attachments);
     onSave({
       id: item?.id || `bulletin-${Date.now()}`,
       title: title.trim(),
@@ -41,6 +46,7 @@ export const BulletinModal: React.FC<BulletinModalProps> = ({
       date: item?.date || new Date().toISOString().replace('T', ' ').substring(0, 16),
       image: image.trim() || undefined,
       link: link.trim() || undefined,
+      attachments: cleanedAttachments.length > 0 ? cleanedAttachments : undefined,
     });
   };
 
@@ -135,6 +141,13 @@ export const BulletinModal: React.FC<BulletinModalProps> = ({
                 onUploaded={(url) => setLink(url)}
               />
             </div>
+            <MultiAttachmentsField
+              items={attachments}
+              onChange={setAttachments}
+              heading="Additional Attached Files & Links"
+              helperText="Attach multiple documents, schedules, images, datasets, or reference links to this bulletin."
+              destination="bulletins"
+            />
           </div>
 
           <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">

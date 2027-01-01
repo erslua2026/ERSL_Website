@@ -11,12 +11,17 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { TeachingMaterial, User as UserType } from '../types';
+import type { ProjectReferenceLink, TeachingMaterial, User as UserType } from '../types';
 import { SubPageHeader, SubPageHeaderPassProps } from './SubPageHeader';
 import { getCloudData, setCloudData } from '../lib/cloudStore';
 import { supabase } from '../lib/supabase';
 import { isSafeDataDocumentUrl, openOrDownloadResource, sanitizeExternalUrl } from '../lib/boxUtils';
 import { BoxUploadButton } from './BoxUploadButton';
+import {
+  AttachmentLinksBar,
+  cleanAttachmentList,
+  MultiAttachmentsField,
+} from './MultiAttachmentsField';
 import {
   HubCategoryOption,
   initialTeachingCourseCategories,
@@ -124,6 +129,7 @@ export const TeachingHub: React.FC<TeachingHubProps> = ({
   const [courseLink, setCourseLink] = useState('');
   const [courseBoxUrl, setCourseBoxUrl] = useState('');
   const [courseTags, setCourseTags] = useState('');
+  const [courseAttachments, setCourseAttachments] = useState<ProjectReferenceLink[]>([]);
 
   // Useful Link / Database modal state
   const [linkModalOpen, setLinkModalOpen] = useState(false);
@@ -134,6 +140,7 @@ export const TeachingHub: React.FC<TeachingHubProps> = ({
   const [linkUrl, setLinkUrl] = useState('');
   const [linkBoxUrl, setLinkBoxUrl] = useState('');
   const [linkTags, setLinkTags] = useState('');
+  const [linkAttachments, setLinkAttachments] = useState<ProjectReferenceLink[]>([]);
 
   const lastLocalEditAtRef = useRef<number>(0);
 
@@ -418,6 +425,7 @@ export const TeachingHub: React.FC<TeachingHubProps> = ({
     setCourseLink(existing?.link || '');
     setCourseBoxUrl(existing?.boxUrl || '');
     setCourseTags((existing?.tags || []).join(', '));
+    setCourseAttachments(Array.isArray(existing?.attachments) ? existing.attachments : []);
     setCourseModalOpen(true);
   };
 
@@ -425,15 +433,17 @@ export const TeachingHub: React.FC<TeachingHubProps> = ({
     e.preventDefault();
     if (!courseTitle.trim()) return;
     const cleanCat = courseCat.trim() || 'Remote Sensing & GIS';
+    const cleanedAttachments = cleanAttachmentList(courseAttachments);
     const nextItem: TeachingMaterial = {
       id: editingCourse?.id || `teach-${Date.now()}`,
       title: courseTitle.trim(),
       course: courseCode.trim() || 'ERSL Course',
       category: cleanCat,
       description: courseDesc.trim(),
-      link: courseLink.trim() || courseBoxUrl.trim() || undefined,
+      link: courseLink.trim() || courseBoxUrl.trim() || cleanedAttachments[0]?.url || undefined,
       boxUrl: courseBoxUrl.trim() || undefined,
       tags: courseTags.split(',').map(t => t.trim()).filter(Boolean),
+      attachments: cleanedAttachments.length > 0 ? cleanedAttachments : undefined,
       updatedAt: new Date().toISOString().split('T')[0],
     };
 
@@ -470,12 +480,14 @@ export const TeachingHub: React.FC<TeachingHubProps> = ({
     setLinkUrl(existing?.url || '');
     setLinkBoxUrl(existing?.boxUrl || '');
     setLinkTags((existing?.tags || []).join(', '));
+    setLinkAttachments(Array.isArray(existing?.attachments) ? existing.attachments : []);
     setLinkModalOpen(true);
   };
 
   const handleSaveResourceLink = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!linkTitle.trim() || (!linkUrl.trim() && !linkBoxUrl.trim())) return;
+    const cleanedAttachments = cleanAttachmentList(linkAttachments);
+    if (!linkTitle.trim() || (!linkUrl.trim() && !linkBoxUrl.trim() && cleanedAttachments.length === 0)) return;
     const catName = linkCategory.trim() || 'General';
     const targetSubId = editingLink?.subSectionId || activeSubSectionId;
     const saved: ProfResourceLink = {
@@ -484,9 +496,10 @@ export const TeachingHub: React.FC<TeachingHubProps> = ({
       category: catName,
       title: linkTitle.trim(),
       description: linkDesc.trim(),
-      url: linkUrl.trim() || linkBoxUrl.trim(),
+      url: linkUrl.trim() || linkBoxUrl.trim() || cleanedAttachments[0]?.url || '',
       boxUrl: linkBoxUrl.trim() || undefined,
       tags: linkTags.split(',').map(t => t.trim()).filter(Boolean),
+      attachments: cleanedAttachments.length > 0 ? cleanedAttachments : undefined,
     };
     const nextLinks = editingLink
       ? resourceLinks.map(l => (l.id === editingLink.id ? saved : l))
@@ -784,6 +797,9 @@ export const TeachingHub: React.FC<TeachingHubProps> = ({
                                     ))}
                                   </div>
                                 )}
+                                <div className="mt-2">
+                                  <AttachmentLinksBar items={material.attachments} compact />
+                                </div>
                               </div>
 
                               <div className="border-t border-gray-100 pt-3.5 mt-5 flex flex-wrap justify-between items-center gap-2">
@@ -977,6 +993,14 @@ export const TeachingHub: React.FC<TeachingHubProps> = ({
                 />
               </div>
 
+              <MultiAttachmentsField
+                items={courseAttachments}
+                onChange={setCourseAttachments}
+                heading="Additional Files & Links (Slides, Datasets, Code, Handouts)"
+                helperText="Attach multiple course files (PDFs, notebooks, datasets, slides) and external links."
+                destination="general"
+              />
+
               <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
                 <button
                   type="button"
@@ -1011,12 +1035,14 @@ export const TeachingHub: React.FC<TeachingHubProps> = ({
         linkUrl={linkUrl}
         linkBoxUrl={linkBoxUrl}
         linkTags={linkTags}
+        linkAttachments={linkAttachments}
         onChangeTitle={setLinkTitle}
         onChangeCategory={setLinkCategory}
         onChangeDesc={setLinkDesc}
         onChangeUrl={setLinkUrl}
         onChangeBoxUrl={setLinkBoxUrl}
         onChangeTags={setLinkTags}
+        onChangeAttachments={setLinkAttachments}
         onClose={() => {
           setLinkModalOpen(false);
           setEditingLink(null);
